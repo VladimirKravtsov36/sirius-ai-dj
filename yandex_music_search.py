@@ -51,28 +51,57 @@ def format_track(track: TrackMatch) -> str:
     return f"{artists} — {title} | {release} | {duration} | ID {track.track_id}"
 
 
+def choose_track(query: str, *, client: Client, list_only: bool) -> TrackMatch | None:
+    while True:
+        if not query:
+            query = input("Название трека или исполнитель (0 — выход): ").strip()
+            if query == "0":
+                return None
+            if not query:
+                print("Введите непустой запрос.", file=sys.stderr)
+                continue
+
+        tracks = search_yandex(query, client=client)
+        numbered_tracks = {str(number): track for number, track in enumerate(tracks, start=1)}
+        if not numbered_tracks:
+            print(f"По запросу «{query}» треков не найдено.")
+        for number, track in numbered_tracks.items():
+            print(f"{number}. {format_track(track)}")
+        if list_only:
+            return None
+
+        query = ""
+        if not numbered_tracks:
+            continue
+
+        while True:
+            choice = input("Номер трека, «новый» для поиска или 0 для выхода: ").strip().casefold()
+            if choice == "0":
+                return None
+            if choice in {"новый", "new"}:
+                break
+            track = numbered_tracks.get(choice)
+            if track is not None:
+                return track
+            print(f"Введите номер от 1 до {len(numbered_tracks)}, «новый» или 0.", file=sys.stderr)
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Показать до пяти треков из Яндекс Музыки.")
+    parser = argparse.ArgumentParser(description="Найти и выбрать трек в Яндекс Музыке.")
     parser.add_argument("query", nargs="?", help="Название трека или имя исполнителя.")
     parser.add_argument("--anonymous", action="store_true", help="Искать без OAuth-токена.")
+    parser.add_argument("--list-only", action="store_true", help="Показать список и завершить поиск.")
     args = parser.parse_args()
-
-    query = (args.query or "").strip()
-    while not query:
-        try:
-            query = input("Название трека или исполнитель: ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print("\nПоиск отменён.", file=sys.stderr)
-            return 1
-        if not query:
-            print("Введите непустой запрос.", file=sys.stderr)
 
     token = None if args.anonymous else os.environ.get("YANDEX_MUSIC_TOKEN", "").strip() or None
     try:
         client = Client(token)
         if token:
             client.init(timeout=10)
-        tracks = search_yandex(query, client=client)
+        selected_track = choose_track((args.query or "").strip(), client=client, list_only=args.list_only)
+    except (EOFError, KeyboardInterrupt):
+        print("\nПоиск отменён.", file=sys.stderr)
+        return 1
     except UnauthorizedError:
         print("Яндекс Музыка отклонила токен. Проверьте авторизацию.", file=sys.stderr)
         return 2
@@ -86,12 +115,8 @@ def main() -> int:
         print("Клиент получил ошибку API Яндекс Музыки.", file=sys.stderr)
         return 4
 
-    if not tracks:
-        print(f"По запросу «{query}» треков не найдено.")
-        return 0
-
-    for number, track in enumerate(tracks, start=1):
-        print(f"{number}. {format_track(track)}")
+    if selected_track is not None:
+        print(f"Выбран трек: {format_track(selected_track)}")
     return 0
 
 

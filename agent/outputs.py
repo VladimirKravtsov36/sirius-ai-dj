@@ -12,6 +12,11 @@ class Operation(str, Enum):
     RESTYLE_BY_TEXT = "restyle_by_text"
     RESTYLE_BY_REFERENCE = "restyle_by_reference"
     REPAINT = "repaint"
+    MIX_TRACKS = "mix_tracks"
+
+    @property
+    def needs_second_track(self) -> bool:
+        return self in {Operation.RESTYLE_BY_REFERENCE, Operation.MIX_TRACKS}
 
 
 class AskKind(str, Enum):
@@ -27,19 +32,21 @@ class EditPlan(BaseModel):
 
     operation: Operation
     source_id: str
-    caption: str
+    caption: str | None = None
     reference_id: str | None = None
     start_s: int | None = None
     end_s: int | None = None
 
     @model_validator(mode="after")
     def validate_shape(self) -> EditPlan:
-        if not self.source_id or not self.caption.strip():
+        if not self.source_id:
+            raise ValueError("План требует source_id.")
+        if self.operation is not Operation.MIX_TRACKS and not (self.caption and self.caption.strip()):
             raise ValueError("План требует source_id и caption.")
         if self.operation is Operation.RESTYLE_BY_TEXT and self.reference_id:
             raise ValueError("restyle_by_text не использует reference_id.")
-        if self.operation is Operation.RESTYLE_BY_REFERENCE and not self.reference_id:
-            raise ValueError("restyle_by_reference требует reference_id.")
+        if self.operation.needs_second_track and not self.reference_id:
+            raise ValueError(f"{self.operation.value} требует reference_id.")
         if self.operation is Operation.REPAINT:
             if self.start_s is None or self.end_s is None:
                 raise ValueError("repaint требует start_s и end_s.")

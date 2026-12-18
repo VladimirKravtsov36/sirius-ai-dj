@@ -63,6 +63,8 @@ def _ask(
 
 
 def _plan_text(plan: EditPlan) -> str:
+    if plan.operation is Operation.MIX_TRACKS:
+        return "автоматический переход от первой песни ко второй"
     if plan.operation is Operation.REPAINT:
         return f"{plan.operation.value}: {plan.start_s}–{plan.end_s} с, caption: {plan.caption}"
     if plan.reference_id:
@@ -227,7 +229,7 @@ async def _prepare_tracks(
     deps: AgentDeps,
 ) -> TurnResult | None:
     roles: list[str] = ["source"]
-    if decision.operation is Operation.RESTYLE_BY_REFERENCE:
+    if decision.operation.needs_second_track:
         roles.append("reference")
 
     for role in roles:
@@ -270,8 +272,11 @@ async def _prepare_tracks(
 
     if context.pending_choices:
         pending = context.pending_choices[0]
+        role = pending.role
+        if decision.operation is Operation.MIX_TRACKS:
+            role = "первая песня" if role == "source" else "вторая песня"
         return _ask(
-            f"По запросу «{pending.query}» найдено несколько записей для роли «{pending.role}». Выберите номер:",
+            f"По запросу «{pending.query}» найдено несколько записей для роли «{role}». Выберите номер:",
             ask_kind=AskKind.TRACK_CHOICE,
             options=pending.options,
         )
@@ -285,7 +290,7 @@ async def _resolve_selected(
     deps: AgentDeps,
 ) -> TurnResult | None:
     roles = ["source"]
-    if decision.operation is Operation.RESTYLE_BY_REFERENCE:
+    if decision.operation.needs_second_track:
         roles.append("reference")
 
     for role in roles:
@@ -331,7 +336,10 @@ async def _apply_decision(
         options = [ChoiceOption(number=number, label=label) for number, label in enumerate(decision.ask_options, start=1)]
         return _ask(decision.reason or "Уточните, пожалуйста, запрос.", options=options, reason=decision.reason)
 
-    if decision.operation is None or not decision.caption or not decision.caption.strip():
+    if decision.operation is None:
+        return _ask("Уточните, что именно нужно сделать с треком.")
+    caption = decision.caption.strip() if decision.caption else None
+    if decision.operation is not Operation.MIX_TRACKS and not caption:
         return _ask("Уточните, что именно сделать и в каком стиле (caption на английском).")
 
     if decision.operation is Operation.REPAINT and (decision.start_s is None or decision.end_s is None):
@@ -349,17 +357,17 @@ async def _apply_decision(
     if source is None or not source.audio_id:
         return _error("Исходный трек не подготовлен.")
     reference = context.selected.get("reference")
-    if decision.operation is Operation.RESTYLE_BY_REFERENCE and (reference is None or not reference.audio_id):
-        return _error("Образец звучания не подготовлен.")
+    if decision.operation.needs_second_track and (reference is None or not reference.audio_id):
+        return _error("Второй трек не подготовлен.")
 
     try:
         plan = EditPlan(
             operation=decision.operation,
             source_id=source.audio_id,
-            reference_id=reference.audio_id if decision.operation is Operation.RESTYLE_BY_REFERENCE else None,
+            reference_id=reference.audio_id if decision.operation.needs_second_track and reference else None,
             start_s=decision.start_s if decision.operation is Operation.REPAINT else None,
             end_s=decision.end_s if decision.operation is Operation.REPAINT else None,
-            caption=decision.caption.strip(),
+            caption=caption if decision.operation is not Operation.MIX_TRACKS else None,
         )
     except ValidationError as error:
         if decision.operation is Operation.REPAINT:

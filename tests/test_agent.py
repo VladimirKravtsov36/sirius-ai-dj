@@ -143,6 +143,39 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(catalog.calls, ["Кино — Группа крови"])
         self.assertEqual(scripted.calls, 1)
 
+    async def test_mix_waits_for_both_releases_and_keeps_playback_order(self):
+        catalog = FakeCatalog({
+            "МакSим Знаешь ли ты": [
+                track("1:1", "Знаешь ли ты", ("МакSим",), "Альбом"),
+                track("1:2", "Знаешь ли ты", ("МакSим",), "Сингл"),
+            ],
+            "Gazan 67": [
+                track("2:1", "67", ("Gazan",), "Релиз"),
+                track("2:2", "67", ("Gazan",), "Другая запись"),
+            ],
+        })
+        resolver = FakeResolver({"1:2": "first-audio", "2:1": "second-audio"})
+        scripted = ScriptedModel([{"output": {
+            "action": "ready", "operation": "mix_tracks",
+            "source_query": "МакSим Знаешь ли ты", "reference_query": "Gazan 67",
+        }}])
+        messages = ["Сведи Знаешь ли ты МакSим с 67 Газана", "2", "1"]
+        kinds = []
+        for message in messages:
+            result = await run_turn(
+                message, self.context, model=FunctionModel(scripted),
+                search=catalog, resolve_audio=resolver,
+            )
+            kinds.append(result.kind)
+            if result.kind == "ask":
+                self.assertEqual(resolver.calls, [])
+        self.assertEqual(kinds, ["ask", "ask", "ready"])
+        self.assertEqual(result.plan.operation, Operation.MIX_TRACKS)
+        self.assertEqual(result.plan.source_id, "first-audio")
+        self.assertEqual(result.plan.reference_id, "second-audio")
+        self.assertIsNone(result.plan.caption)
+        self.assertEqual(scripted.calls, 1)
+
     async def test_1_ambiguous_source_waits_for_exact_second_track_id(self):
         catalog = FakeCatalog({
             "Группа крови": [

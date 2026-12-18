@@ -16,6 +16,10 @@ class AudioDownloadError(Exception):
     """Причина, которую можно показать пользователю без данных из ответа API."""
 
 
+class AudioUnavailableError(AudioDownloadError):
+    """Яндекс Музыка не предоставила полный файл выбранной записи."""
+
+
 def track_filename(track: Track) -> str:
     artists = ", ".join(track.artists_name()) or "Неизвестный исполнитель"
     title = track.title or "Без названия"
@@ -105,7 +109,7 @@ def download_track(
         tracks = client.tracks([track_id], timeout=10)
         track = next((item for item in tracks or () if item.track_id == track_id), None)
         if track is None:
-            raise AudioDownloadError("Выбранная версия трека недоступна.")
+            raise AudioUnavailableError("Выбранная версия трека недоступна.")
 
         index = output_dir / ".index"
         index.mkdir(parents=True, exist_ok=True)
@@ -118,7 +122,7 @@ def download_track(
         full_mp3 = (item for item in options or () if item.codec == "mp3" and not item.preview)
         selected = max(full_mp3, key=lambda item: item.bitrate_in_kbps, default=None)
         if selected is None:
-            raise AudioDownloadError("Яндекс Музыка не предоставила полный MP3 для выбранной записи.")
+            raise AudioUnavailableError("Яндекс Музыка не предоставила полный MP3 для выбранной записи.")
 
         # Track.download() ищет вариант по кодеку и битрейту. Оставляем ему именно полную запись.
         track.download_info = [selected]
@@ -132,7 +136,7 @@ def download_track(
             temporary_record.write_text(f"{digest}\n{final_path.name}", encoding="utf-8")
             temporary_record.replace(record)
     except (NotFoundError, InvalidBitrateError) as error:
-        raise AudioDownloadError("Яндекс Музыка не предоставила выбранный файл.") from error
+        raise AudioUnavailableError("Яндекс Музыка не предоставила выбранный файл.") from error
     except OSError as error:
         raise AudioDownloadError("Не удалось записать аудиофайл. Проверьте доступ к папке и свободное место.") from error
 

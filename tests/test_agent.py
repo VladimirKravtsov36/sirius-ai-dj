@@ -80,6 +80,32 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.context = ConversationContext()
 
+    async def test_ready_decision_without_tool_call_still_searches_and_waits_for_choice(self):
+        catalog = FakeCatalog({
+            "Кино — Группа крови": [
+                track("42:1", "Группа крови", ("Кино",), "Релиз 1"),
+                track("42:2", "Группа крови", ("Кино",), "Релиз 2"),
+            ],
+        })
+        resolver = FakeResolver({"42:2": "src2"})
+        scripted = ScriptedModel([{"output": {
+            "action": "ready", "operation": "restyle_by_text",
+            "source_query": "Кино — Группа крови", "caption": "Jazz arrangement",
+        }}])
+        model = FunctionModel(scripted)
+
+        asked = await run_turn("Сделай Группу крови джазовой", self.context,
+                               model=model, search=catalog, resolve_audio=resolver)
+        self.assertEqual(asked.ask_kind, AskKind.TRACK_CHOICE)
+        self.assertEqual([option.track_id for option in asked.options], ["42:1", "42:2"])
+        self.assertEqual(resolver.calls, [])
+
+        ready = await run_turn("2", self.context, model=model, search=catalog, resolve_audio=resolver)
+        self.assertEqual(ready.kind, "ready")
+        self.assertEqual(ready.plan.source_id, "src2")
+        self.assertEqual(catalog.calls, ["Кино — Группа крови"])
+        self.assertEqual(scripted.calls, 1)
+
     async def test_1_ambiguous_source_waits_for_exact_second_track_id(self):
         catalog = FakeCatalog({
             "Группа крови": [
@@ -91,8 +117,8 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         resolver = FakeResolver({"42:2": "src2", "77:1": "ref1"})
         model = ScriptedModel([
             {"tools": [
-                ("search_yandex_tool", {"query": "Группа крови"}),
-                ("search_yandex_tool", {"query": "Du hast"}),
+                ("search_tracks", {"query": "Группа крови"}),
+                ("search_tracks", {"query": "Du hast"}),
             ]},
             {"output": {
                 "action": "ready",
@@ -240,7 +266,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         catalog = FakeCatalog({"Du hast": [track("77:1", "Du hast", ("Rammstein",), "Reise")]})
         resolver = FakeResolver({"77:1": "ref1"}, unavailable={"77:1"})
         model = ScriptedModel([
-            {"tools": [("search_yandex_tool", {"query": "Du hast"})]},
+            {"tools": [("search_tracks", {"query": "Du hast"})]},
             {"output": {
                 "action": "ready",
                 "operation": "restyle_by_reference",
@@ -271,7 +297,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         })
         resolver = FakeResolver({"42:1": "src1", "42:2": "src2"})
         model = ScriptedModel([
-            {"tools": [("search_yandex_tool", {"query": "Группа крови"})]},
+            {"tools": [("search_tracks", {"query": "Группа крови"})]},
             {"output": {
                 "action": "ready",
                 "operation": "restyle_by_text",
@@ -321,8 +347,8 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         })
         model = ScriptedModel([
             {"tools": [
-                ("search_yandex_tool", {"query": "Группа крови"}),
-                ("search_yandex_tool", {"query": "Du hast"}),
+                ("search_tracks", {"query": "Группа крови"}),
+                ("search_tracks", {"query": "Du hast"}),
             ]},
             {"output": {
                 "action": "ready",
@@ -380,7 +406,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
                 "start_s": 32,
                 "end_s": 48,
             }},
-            {"tools": [("search_yandex_tool", {"query": "Новый исходник"})]},
+            {"tools": [("search_tracks", {"query": "Новый исходник"})]},
             {"output": {
                 "action": "ready",
                 "operation": "restyle_by_text",

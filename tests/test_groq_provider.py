@@ -54,11 +54,11 @@ class GroqSelectionTests(unittest.TestCase):
 
 
 class GroqEndpointTests(unittest.TestCase):
-    def test_builder_uses_openai_compatible_groq_endpoint(self):
-        with patch("pydantic_ai.providers.openai.AsyncOpenAI") as client:
+    def test_builder_uses_native_groq_provider(self):
+        with patch("pydantic_ai.providers.groq.AsyncGroq") as client:
             model = providers._build_groq_model(api_key="secret", model_name="llama-3.3-70b-versatile")
 
-        self.assertEqual(providers.GROQ_BASE_URL, "https://api.groq.com/openai/v1")
+        self.assertEqual(providers.GROQ_BASE_URL, "https://api.groq.com")
         self.assertEqual(model.model_name, "llama-3.3-70b-versatile")
         self.assertEqual(str(client.call_args.kwargs["base_url"]), providers.GROQ_BASE_URL)
         self.assertEqual(client.call_args.kwargs["api_key"], "secret")

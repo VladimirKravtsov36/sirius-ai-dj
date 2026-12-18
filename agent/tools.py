@@ -131,13 +131,14 @@ async def resolve_track(deps: AgentDeps, track_id: str) -> AudioToolResult:
     return AudioToolResult(ok=True, track_id=track_id, audio_id=audio.audio_id, duration_ms=audio.duration_ms)
 
 
-async def search_yandex_tool(ctx: RunContext[AgentDeps], query: str) -> list[TrackOption]:
-    """Найти до пяти записей; уже выбранный трек не ищется повторно."""
+async def search_tracks(deps: AgentDeps, query: str) -> list[TrackOption]:
     query = query.strip()
     if not query:
         raise ValueError("Пустой поисковый запрос.")
 
-    deps = ctx.deps
+    if query in deps.search_results:
+        return deps.search_results[query]
+
     for ref in deps.context.selected.values():
         if _same_track(query, ref):
             options = [_option_from_ref(ref, 1)]
@@ -149,6 +150,11 @@ async def search_yandex_tool(ctx: RunContext[AgentDeps], query: str) -> list[Tra
     deps.search_results[query] = options
     deps.search_calls.append(query)
     return options
+
+
+async def search_yandex_tool(ctx: RunContext[AgentDeps], query: str) -> list[TrackOption]:
+    """Найти до пяти записей; уже выбранный трек не ищется повторно."""
+    return await search_tracks(ctx.deps, query)
 
 
 async def resolve_audio_tool(ctx: RunContext[AgentDeps], track_id: str) -> AudioToolResult:

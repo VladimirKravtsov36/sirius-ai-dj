@@ -11,7 +11,7 @@ from yandex_music_download import AudioDownloadError
 
 from .outputs import AudioRef
 
-GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+GROQ_BASE_URL = "https://api.groq.com"
 
 
 @lru_cache(maxsize=1)
@@ -35,11 +35,11 @@ def default_resolve_audio(track_id: str, *, duration_ms: int | None = None) -> A
 
 
 def _build_groq_model(*, api_key: str, model_name: str) -> Model:
-    from pydantic_ai.models.openai import OpenAIChatModel
-    from pydantic_ai.providers.openai import OpenAIProvider
+    from pydantic_ai.models.groq import GroqModel
+    from pydantic_ai.providers.groq import GroqProvider
 
-    provider = OpenAIProvider(base_url=GROQ_BASE_URL, api_key=api_key)
-    return OpenAIChatModel(model_name, provider=provider)
+    provider = GroqProvider(base_url=GROQ_BASE_URL, api_key=api_key)
+    return GroqModel(model_name, provider=provider)
 
 
 def select_model(model: Model | None = None) -> Model | None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pydantic import ValidationError
-from pydantic_ai import Agent
+from pydantic_ai import Agent, Tool
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.models import Model
 
@@ -32,7 +32,7 @@ from .session import (
     is_confirmation,
     new_plan_id,
 )
-from .tools import resolve_track, resolve_audio_tool, search_yandex_tool
+from .tools import resolve_track, resolve_audio_tool, search_tracks, search_yandex_tool
 
 
 def build_agent(model: Model) -> Agent[AgentDeps, AgentDecision]:
@@ -41,7 +41,10 @@ def build_agent(model: Model) -> Agent[AgentDeps, AgentDecision]:
         instructions=SYSTEM_PROMPT,
         output_type=AgentDecision,
         deps_type=AgentDeps,
-        tools=[search_yandex_tool, resolve_audio_tool],
+        tools=[
+            Tool(search_yandex_tool, name="search_tracks"),
+            Tool(resolve_audio_tool, name="resolve_audio"),
+        ],
     )
 
 
@@ -243,9 +246,12 @@ async def _prepare_tracks(
         if not query:
             return _ask(f"Не могу определить трек для роли «{role}». Уточните название или исполнителя.", ask_kind=AskKind.ROLE)
 
-        options = deps.search_results.get(query, [])
+        try:
+            options = await search_tracks(deps, query)
+        except Exception:
+            return _error("Не удалось выполнить поиск трека. Попробуйте ещё раз.")
         if not options:
-            return _ask(f"Сначала нужно найти запись «{query}».")
+            return _ask(f"По запросу «{query}» ничего не найдено. Уточните название или исполнителя.")
         if len(options) > 1:
             context.pending_choices.append(
                 PendingChoice(

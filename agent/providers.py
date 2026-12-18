@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 
 from pydantic_ai.models import Model
@@ -9,6 +10,8 @@ from pydantic_ai.models import Model
 from yandex_music_download import AudioDownloadError
 
 from .outputs import AudioRef
+
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 
 
 @lru_cache(maxsize=1)
@@ -31,6 +34,22 @@ def default_resolve_audio(track_id: str, *, duration_ms: int | None = None) -> A
     )
 
 
+def _build_groq_model(*, api_key: str, model_name: str) -> Model:
+    from pydantic_ai.models.openai import OpenAIChatModel
+    from pydantic_ai.providers.openai import OpenAIProvider
+
+    provider = OpenAIProvider(base_url=GROQ_BASE_URL, api_key=api_key)
+    return OpenAIChatModel(model_name, provider=provider)
+
+
 def select_model(model: Model | None = None) -> Model | None:
-    """Точка внедрения модели; тесты передают FunctionModel."""
-    return model
+    """Точка внедрения модели: явная модель важнее env, без env модель не выбирается."""
+    if model is not None:
+        return model
+
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    model_name = os.getenv("GROQ_MODEL", "").strip()
+    if not api_key or not model_name:
+        return None
+
+    return _build_groq_model(api_key=api_key, model_name=model_name)

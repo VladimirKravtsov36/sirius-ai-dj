@@ -1,0 +1,420 @@
+"""Пять сценариев AGENT_ACCEPTANCE.md на реальном ядре с FunctionModel."""
+
+from __future__ import annotations
+
+import unittest
+
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+from agent import AskKind, ConversationContext, Operation, TrackRef, run_turn
+from agent.outputs import AudioRef
+from agent.tools import _option_from_ref
+from yandex_music_download import AudioDownloadError, AudioUnavailableError
+from yandex_music_search import TrackMatch
+
+
+def track(
+    track_id: str,
+    title: str,
+    artists: tuple[str, ...],
+    release: str,
+    duration_ms: int = 200_000,
+    version: str | None = None,
+) -> TrackMatch:
+    return TrackMatch(
+        track_id=track_id,
+        title=title,
+        version=version,
+        artists=tuple(artists),
+        release=release,
+        duration_ms=duration_ms,
+    )
+
+
+class ScriptedModel:
+    """FunctionModel с фиксированной последовательностью вызовов."""
+
+    __name__ = "scripted_model"
+
+    def __init__(self, steps: list[dict]):
+        self.steps = steps
+        self.calls = 0
+
+    def __call__(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        step = self.steps[min(self.calls, len(self.steps) - 1)]
+        self.calls += 1
+        if "output" in step:
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, step["output"])])
+        parts = [ToolCallPart(name, args) for name, args in step["tools"]]
+        return ModelResponse(parts=parts)
+
+
+class FakeCatalog:
+    def __init__(self, results: dict[str, list]):
+        self.results = results
+        self.calls: list[str] = []
+
+    def __call__(self, query: str):
+        self.calls.append(query)
+        return self.results.get(query, [])
+
+
+class FakeResolver:
+    def __init__(self, ids: dict[str, str], *, unavailable: set[str] | None = None, broken: set[str] | None = None):
+        self.ids = ids
+        self.unavailable = unavailable or set()
+        self.broken = broken or set()
+        self.calls: list[tuple[str, int | None]] = []
+
+    def __call__(self, track_id: str, *, duration_ms: int | None = None) -> AudioRef:
+        self.calls.append((track_id, duration_ms))
+        if track_id in self.unavailable:
+            raise AudioUnavailableError("Нет полного файла")
+        if track_id in self.broken:
+            raise AudioDownloadError("FFmpeg не найден")
+        return AudioRef(audio_id=self.ids[track_id], duration_ms=duration_ms, track_id=track_id)
+
+
+class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.context = ConversationContext()
+
+    async def test_1_ambiguous_source_waits_for_exact_second_track_id(self):
+        catalog = FakeCatalog({
+            "Группа крови": [
+                track("42:1", "Группа крови", ("Кино",), "Релиз 1"),
+                track("42:2", "Группа крови", ("Кино",), "Релиз 2"),
+            ],
+            "Du hast": [track("77:1", "Du hast", ("Rammstein",), "Reise")],
+        })
+        resolver = FakeResolver({"42:2": "src2", "77:1": "ref1"})
+        model = ScriptedModel([
+            {"tools": [
+                ("search_yandex_tool", {"query": "Группа крови"}),
+                ("search_yandex_tool", {"query": "Du hast"}),
+            ]},
+            {"output": {
+                "action": "ready",
+                "operation": "restyle_by_reference",
+                "source_query": "Группа крови",
+                "reference_query": "Du hast",
+                "caption": "Aggressive industrial guitar riff and driving drums",
+            }},
+        ])
+
+        asked = await run_turn(
+            "Сделай «Группу крови» в стиле «Du hast»",
+            self.context,
+            model=FunctionModel(model),
+            search=catalog,
+            resolve_audio=resolver,
+        )
+        self.assertEqual(asked.kind, "ask")
+        self.assertEqual(asked.ask_kind, AskKind.TRACK_CHOICE)
+        self.assertEqual(len(asked.options), 2)
+        self.assertEqual(asked.options[1].track_id, "42:2")
+        self.assertEqual(resolver.calls, [])
+
+        ready = await run_turn(
+            "2", self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver
+        )
+        self.assertEqual(ready.kind, "ready")
+        self.assertEqual(ready.plan.operation, Operation.RESTYLE_BY_REFERENCE)
+        self.assertEqual(ready.plan.source_id, "src2")
+        self.assertEqual(ready.plan.reference_id, "ref1")
+        self.assertEqual(ready.plan.caption, "Aggressive industrial guitar riff and driving drums")
+        self.assertEqual(self.context.selected["source"].track_id, "42:2")
+        self.assertEqual(catalog.calls, ["Группа крови", "Du hast"])
+        self.assertEqual({call[0] for call in resolver.calls}, {"42:2", "77:1"})
+        self.assertEqual(model.calls, 2)
+
+    async def test_2_reversed_wording_keeps_roles_and_does_not_search_selected_tracks(self):
+        self.context.selected = {
+            "source": TrackRef(
+                role="source", query="Группа крови", track_id="42:2", title="Группа крови",
+                artists=("Кино",), audio_id="src2", resolved_duration_ms=200_000,
+            ),
+            "reference": TrackRef(
+                role="reference", query="Du hast", track_id="77:1", title="Du hast",
+                artists=("Rammstein",), audio_id="ref1", resolved_duration_ms=240_000,
+            ),
+        }
+        catalog = FakeCatalog({})
+        resolver = FakeResolver({})
+        model = ScriptedModel([{"output": {
+            "action": "ready",
+            "operation": "restyle_by_reference",
+            "caption": "Heavy industrial guitars with a driving drum groove",
+        }}])
+
+        result = await run_turn(
+            "Возьми стиль «Du hast» для «Группы крови»",
+            self.context,
+            model=FunctionModel(model),
+            search=catalog,
+            resolve_audio=resolver,
+        )
+        self.assertEqual(result.kind, "ready")
+        self.assertEqual(result.plan.source_id, "src2")
+        self.assertEqual(result.plan.reference_id, "ref1")
+        self.assertEqual(catalog.calls, [])
+        self.assertEqual(resolver.calls, [])
+        self.assertEqual(model.calls, 1)
+
+    async def test_3_repaint_needs_current_confirm_and_runs_plan_once(self):
+        self.context.selected = {
+            "source": TrackRef(
+                role="source", query="Группа крови", track_id="42:2", title="Группа крови",
+                artists=("Кино",), audio_id="src2", resolved_duration_ms=120_000,
+            ),
+        }
+        model = ScriptedModel([{"output": {
+            "action": "ready",
+            "operation": "repaint",
+            "caption": "Add a bright synthesizer riff",
+            "start_s": 32,
+            "end_s": 48,
+        }}])
+
+        confirm = await run_turn(
+            "С 32-й по 48-ю секунду добавь рифф",
+            self.context, model=FunctionModel(model), search=FakeCatalog({}), resolve_audio=FakeResolver({}),
+        )
+        self.assertEqual(confirm.kind, "confirm")
+        self.assertRegex(confirm.message, r"32–48")
+        self.assertEqual((confirm.plan.start_s, confirm.plan.end_s), (32, 48))
+        plan_id = confirm.plan_id
+        self.assertIsNotNone(self.context.pending_plan)
+
+        wrong = await run_turn(
+            f"да, заменить {plan_id[:4]}ffff",
+            self.context, model=FunctionModel(model), search=FakeCatalog({}), resolve_audio=FakeResolver({}),
+        )
+        self.assertEqual(wrong.kind, "error")
+        self.assertIsNotNone(self.context.pending_plan)
+
+        ready = await run_turn(
+            "да, заменить",
+            self.context, model=FunctionModel(model), search=FakeCatalog({}), resolve_audio=FakeResolver({}),
+        )
+        self.assertEqual(ready.kind, "ready")
+        self.assertEqual(ready.plan, confirm.plan)
+        self.assertIsNone(self.context.pending_plan)
+
+        repeat = await run_turn(
+            f"да, заменить {plan_id}",
+            self.context, model=FunctionModel(model), search=FakeCatalog({}), resolve_audio=FakeResolver({}),
+        )
+        self.assertEqual(repeat.kind, "ask")
+        self.assertEqual(model.calls, 1)
+
+    async def test_4_missing_interval_asks_without_download_or_generation(self):
+        catalog = FakeCatalog({})
+        resolver = FakeResolver({})
+        model = ScriptedModel([{"output": {
+            "action": "ask",
+            "operation": "repaint",
+            "reason": "Уточните интервал в секундах для вставки риффа.",
+            "ask_options": ["Например, 32–48"],
+        }}])
+
+        result = await run_turn(
+            "Вставь рифф перед припевом",
+            self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+        )
+        self.assertEqual(result.kind, "ask")
+        self.assertEqual(result.ask_kind, AskKind.INTERVAL)
+        self.assertIsNone(result.plan)
+        self.assertEqual(catalog.calls, [])
+        self.assertEqual(resolver.calls, [])
+        self.assertEqual(model.calls, 1)
+
+    async def test_5_unavailable_reference_offers_replacement_or_upload(self):
+        self.context.selected = {
+            "source": TrackRef(
+                role="source", query="Группа крови", track_id="42:2", title="Группа крови",
+                artists=("Кино",), audio_id="src2", resolved_duration_ms=200_000,
+            ),
+        }
+        catalog = FakeCatalog({"Du hast": [track("77:1", "Du hast", ("Rammstein",), "Reise")]})
+        resolver = FakeResolver({"77:1": "ref1"}, unavailable={"77:1"})
+        model = ScriptedModel([
+            {"tools": [("search_yandex_tool", {"query": "Du hast"})]},
+            {"output": {
+                "action": "ready",
+                "operation": "restyle_by_reference",
+                "source_query": "Группа крови",
+                "reference_query": "Du hast",
+                "caption": "Industrial metal with heavy guitars",
+            }},
+        ])
+
+        result = await run_turn(
+            "В стиле «Du hast»",
+            self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+        )
+        self.assertEqual(result.kind, "ask")
+        self.assertEqual(result.ask_kind, AskKind.AUDIO_UNAVAILABLE)
+        self.assertIsNone(result.plan)
+        self.assertEqual([option.label for option in result.options], ["Найти другую запись", "Загрузить свой файл"])
+        self.assertEqual(catalog.calls, ["Du hast"])
+        self.assertEqual([call[0] for call in resolver.calls], ["77:1"])
+        self.assertEqual(model.calls, 2)
+
+    async def test_6_real_track_match_shows_artists_release_and_one_version(self):
+        catalog = FakeCatalog({
+            "Группа крови": [
+                track("42:1", "Группа крови", ("Кино",), "Релиз 1", version="Live"),
+                track("42:2", "Группа крови", ("Кино",), "Релиз 2"),
+            ],
+        })
+        resolver = FakeResolver({"42:1": "src1", "42:2": "src2"})
+        model = ScriptedModel([
+            {"tools": [("search_yandex_tool", {"query": "Группа крови"})]},
+            {"output": {
+                "action": "ready",
+                "operation": "restyle_by_text",
+                "source_query": "Группа крови",
+                "caption": "Warm vintage keys",
+            }},
+        ])
+
+        asked = await run_turn(
+            "Сделай «Группу крови» теплее",
+            self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+        )
+        self.assertEqual(asked.kind, "ask")
+        self.assertEqual(asked.ask_kind, AskKind.TRACK_CHOICE)
+        first = asked.options[0]
+        self.assertEqual(first.track_id, "42:1")
+        self.assertEqual(first.title, "Группа крови")
+        self.assertEqual(first.version, "Live")
+        self.assertEqual(first.artists, ("Кино",))
+        self.assertEqual(first.release, "Релиз 1")
+        self.assertIn("Кино — Группа крови (Live) | Релиз 1", first.label)
+        self.assertEqual(first.label.count("(Live)"), 1)
+
+        ready = await run_turn(
+            "1", self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+        )
+        self.assertEqual(ready.kind, "ready")
+        self.assertEqual(ready.plan.source_id, "src1")
+        again = _option_from_ref(self.context.selected["source"], 1)
+        self.assertIn("Кино — Группа крови (Live) | Релиз 1", again.label)
+        self.assertEqual(again.label.count("(Live)"), 1)
+        self.assertEqual(model.calls, 2)
+
+    async def test_7_two_ambiguous_tracks_show_second_list_after_first_choice(self):
+        catalog = FakeCatalog({
+            "Группа крови": [
+                track("42:1", "Группа крови", ("Кино",), "Релиз 1"),
+                track("42:2", "Группа крови", ("Кино",), "Релиз 2"),
+            ],
+            "Du hast": [
+                track("77:1", "Du hast", ("Rammstein",), "Reise"),
+                track("77:2", "Du hast", ("Rammstein",), "Live"),
+            ],
+        })
+        resolver = FakeResolver({
+            "42:1": "src1", "42:2": "src2", "77:1": "ref1", "77:2": "ref2",
+        })
+        model = ScriptedModel([
+            {"tools": [
+                ("search_yandex_tool", {"query": "Группа крови"}),
+                ("search_yandex_tool", {"query": "Du hast"}),
+            ]},
+            {"output": {
+                "action": "ready",
+                "operation": "restyle_by_reference",
+                "source_query": "Группа крови",
+                "reference_query": "Du hast",
+                "caption": "Aggressive industrial guitar tone",
+            }},
+        ])
+
+        first = await run_turn(
+            "Сделай «Группу крови» в стиле «Du hast»",
+            self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+        )
+        self.assertEqual(first.kind, "ask")
+        self.assertEqual([option.track_id for option in first.options], ["42:1", "42:2"])
+
+        second = await run_turn(
+            "2", self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+        )
+        self.assertEqual(second.kind, "ask")
+        self.assertEqual(second.ask_kind, AskKind.TRACK_CHOICE)
+        self.assertEqual([option.track_id for option in second.options], ["77:1", "77:2"])
+        self.assertIn("Rammstein — Du hast | Reise", second.options[0].label)
+        self.assertEqual(resolver.calls, [])
+        self.assertEqual(model.calls, 2)
+
+        ready = await run_turn(
+            "1", self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+        )
+        self.assertEqual(ready.kind, "ready")
+        self.assertEqual(ready.plan.source_id, "src2")
+        self.assertEqual(ready.plan.reference_id, "ref1")
+        self.assertEqual(self.context.selected["source"].track_id, "42:2")
+        self.assertEqual(self.context.selected["reference"].track_id, "77:1")
+        self.assertEqual(catalog.calls, ["Группа крови", "Du hast"])
+        self.assertEqual(model.calls, 2)
+
+    async def test_8_change_source_is_new_request_and_old_plan_cannot_confirm(self):
+        self.context.selected = {
+            "source": TrackRef(
+                role="source", query="Старый исходник", track_id="42:1", title="Старый исходник",
+                artists=("Кино",), audio_id="src1", resolved_duration_ms=120_000,
+            ),
+        }
+        catalog = FakeCatalog({
+            "Новый исходник": [track("42:9", "Новый исходник", ("Кино",), "Релиз 3")],
+        })
+        resolver = FakeResolver({"42:9": "src9"})
+        model = ScriptedModel([
+            {"output": {
+                "action": "ready",
+                "operation": "repaint",
+                "caption": "Add a short riff",
+                "start_s": 32,
+                "end_s": 48,
+            }},
+            {"tools": [("search_yandex_tool", {"query": "Новый исходник"})]},
+            {"output": {
+                "action": "ready",
+                "operation": "restyle_by_text",
+                "source_query": "Новый исходник",
+                "caption": "Soft piano texture",
+            }},
+        ])
+
+        confirm = await run_turn(
+            "С 32-й по 48-ю добавь рифф",
+            self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+        )
+        self.assertEqual(confirm.kind, "confirm")
+        old_plan_id = confirm.plan_id
+
+        changed = await run_turn(
+            "Давай поменяем исходный трек",
+            self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+        )
+        self.assertEqual(changed.kind, "ready")
+        self.assertEqual(changed.plan.operation, Operation.RESTYLE_BY_TEXT)
+        self.assertEqual(changed.plan.source_id, "src9")
+        self.assertEqual(self.context.selected["source"].track_id, "42:9")
+        self.assertIsNone(self.context.pending_plan)
+        self.assertEqual(model.calls, 3)
+
+        repeated = await run_turn(
+            f"да, заменить {old_plan_id}",
+            self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+        )
+        self.assertEqual(repeated.kind, "ask")
+        self.assertIsNone(repeated.plan)
+        self.assertEqual(model.calls, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

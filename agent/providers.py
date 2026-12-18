@@ -11,7 +11,8 @@ from yandex_music_download import AudioDownloadError
 
 from .outputs import AudioRef
 
-GROQ_BASE_URL = "https://api.groq.com"
+GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
+GEMINI_MAX_OUTPUT_TOKENS = 1024
 
 
 @lru_cache(maxsize=1)
@@ -34,12 +35,16 @@ def default_resolve_audio(track_id: str, *, duration_ms: int | None = None) -> A
     )
 
 
-def _build_groq_model(*, api_key: str, model_name: str) -> Model:
-    from pydantic_ai.models.groq import GroqModel
-    from pydantic_ai.providers.groq import GroqProvider
+def _build_gemini_model(*, api_key: str, model_name: str) -> Model:
+    from pydantic_ai.models.google import GoogleModel
+    from pydantic_ai.providers.google import GoogleProvider
 
-    provider = GroqProvider(base_url=GROQ_BASE_URL, api_key=api_key)
-    return GroqModel(model_name, provider=provider)
+    provider = GoogleProvider(api_key=api_key)
+    return GoogleModel(
+        model_name,
+        provider=provider,
+        settings={"max_tokens": GEMINI_MAX_OUTPUT_TOKENS},
+    )
 
 
 def select_model(model: Model | None = None) -> Model | None:
@@ -47,9 +52,9 @@ def select_model(model: Model | None = None) -> Model | None:
     if model is not None:
         return model
 
-    api_key = os.getenv("GROQ_API_KEY", "").strip()
-    model_name = os.getenv("GROQ_MODEL", "").strip()
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    model_name = os.getenv("GEMINI_MODEL", "").strip()
     if not api_key or not model_name:
         return None
 
-    return _build_groq_model(api_key=api_key, model_name=model_name)
+    return _build_gemini_model(api_key=api_key, model_name=model_name)

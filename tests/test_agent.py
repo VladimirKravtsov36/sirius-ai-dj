@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
@@ -79,6 +80,42 @@ class FakeResolver:
 class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.context = ConversationContext()
+
+    async def test_service_failures_report_the_stage_without_exception_details(self):
+        private_detail = "private-service-detail"
+
+        def broken_search(query):
+            raise RuntimeError(private_detail)
+
+        def broken_audio(track_id, *, duration_ms=None):
+            raise RuntimeError(private_detail)
+
+        def rate_limited_model(messages, info):
+            raise ModelHTTPError(429, "test-model", {"detail": private_detail})
+
+        ready = {"output": {
+            "action": "ready", "operation": "restyle_by_text",
+            "source_query": "Группа крови", "caption": "Jazz arrangement",
+        }}
+        search_call = {"tools": [("search_tracks", {"query": "Группа крови"})]}
+        catalog = FakeCatalog({
+            "Группа крови": [track("42:1", "Группа крови", ("Кино",), "Релиз 1")],
+        })
+        cases = [
+            ("model_rate_limit", FunctionModel(rate_limited_model), catalog),
+            ("track_search_error", FunctionModel(ScriptedModel([search_call, ready])), broken_search),
+            ("track_search_error", FunctionModel(ScriptedModel([ready])), broken_search),
+            ("audio_prepare_error", FunctionModel(ScriptedModel([ready])), catalog),
+        ]
+        for reason, model, search in cases:
+            with self.subTest(reason=reason, model=model):
+                result = await run_turn(
+                    "Сделай трек джазовым", ConversationContext(),
+                    model=model, search=search, resolve_audio=broken_audio,
+                )
+                self.assertEqual(result.kind, "error")
+                self.assertEqual(result.reason, reason)
+                self.assertNotIn(private_detail, result.message)
 
     async def test_ready_decision_without_tool_call_still_searches_and_waits_for_choice(self):
         catalog = FakeCatalog({

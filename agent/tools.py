@@ -12,6 +12,10 @@ from .outputs import AudioRef, AudioToolResult, TrackOption, TrackRef
 from .session import AgentDeps
 
 
+class TrackSearchError(Exception):
+    """Поисковый клиент не смог вернуть список записей."""
+
+
 def _duration(duration_ms: int | None) -> str:
     if duration_ms is None:
         return "длительность неизвестна"
@@ -124,8 +128,11 @@ async def resolve_track(deps: AgentDeps, track_id: str) -> AudioToolResult:
         return AudioToolResult(ok=False, track_id=track_id, error_kind="unavailable", message=str(error))
     except AudioDownloadError as error:
         return AudioToolResult(ok=False, track_id=track_id, error_kind="technical", message=str(error))
-    except Exception as error:  # сеть, неверный ответ и прочие технические сбои
-        return AudioToolResult(ok=False, track_id=track_id, error_kind="technical", message=str(error))
+    except Exception:
+        return AudioToolResult(
+            ok=False, track_id=track_id, error_kind="technical",
+            message="Проверьте подключение и повторите попытку",
+        )
 
     deps.resolved[track_id] = audio
     return AudioToolResult(ok=True, track_id=track_id, audio_id=audio.audio_id, duration_ms=audio.duration_ms)
@@ -145,8 +152,11 @@ async def search_tracks(deps: AgentDeps, query: str) -> list[TrackOption]:
             deps.search_results.setdefault(query, options)
             return options
 
-    matches = await anyio.to_thread.run_sync(deps.search, query)
-    options = [_option_from_match(match, number) for number, match in enumerate(matches, start=1)]
+    try:
+        matches = await anyio.to_thread.run_sync(deps.search, query)
+        options = [_option_from_match(match, number) for number, match in enumerate(matches, start=1)]
+    except Exception as error:
+        raise TrackSearchError("Не удалось выполнить поиск трека. Попробуйте ещё раз.") from error
     deps.search_results[query] = options
     deps.search_calls.append(query)
     return options

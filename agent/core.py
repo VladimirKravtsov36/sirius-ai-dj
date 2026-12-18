@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import ValidationError
 from pydantic_ai import Agent, Tool
-from pydantic_ai.exceptions import UnexpectedModelBehavior
+from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
 from pydantic_ai.models import Model
 
 from .outputs import (
@@ -32,7 +32,7 @@ from .session import (
     is_confirmation,
     new_plan_id,
 )
-from .tools import resolve_track, resolve_audio_tool, search_tracks, search_yandex_tool
+from .tools import TrackSearchError, resolve_track, resolve_audio_tool, search_tracks, search_yandex_tool
 
 
 def build_agent(model: Model) -> Agent[AgentDeps, AgentDecision]:
@@ -248,8 +248,8 @@ async def _prepare_tracks(
 
         try:
             options = await search_tracks(deps, query)
-        except Exception:
-            return _error("Не удалось выполнить поиск трека. Попробуйте ещё раз.")
+        except TrackSearchError as error:
+            return _error(str(error), reason="track_search_error")
         if not options:
             return _ask(f"По запросу «{query}» ничего не найдено. Уточните название или исполнителя.")
         if len(options) > 1:
@@ -309,7 +309,10 @@ async def _resolve_selected(
                 for option in options
             ]
             return _ask("Выберите конкретную запись перед подготовкой аудио.", ask_kind=AskKind.TRACK_CHOICE, options=options)
-        return _error(f"Технический сбой при подготовке «{ref.title}»: {result.message or 'неизвестная причина'}.")
+        return _error(
+            f"Технический сбой при подготовке «{ref.title}»: {result.message or 'неизвестная причина'}.",
+            reason="audio_prepare_error",
+        )
 
     return None
 
@@ -431,10 +434,20 @@ async def run_turn(
     prompt = user_prompt(message, _selected_metadata(context), context.history)
     try:
         run = await build_agent(chosen_model).run(prompt, deps=deps)
-    except UnexpectedModelBehavior as error:
-        result = _error(f"Модель вернула непригодный ответ: {error}")
-    except Exception as error:  # сеть, поиск, неверная схема — понятный ответ без правки
-        result = _error(f"Технический сбой агента: {error}")
+    except TrackSearchError as error:
+        result = _error(str(error), reason="track_search_error")
+    except ModelHTTPError as error:
+        if error.status_code == 429:
+            result = _error(
+                "Модель достигла лимита запросов или токенов. Повторите через минуту.",
+                reason="model_rate_limit",
+            )
+        else:
+            result = _error(f"API модели вернул ошибку HTTP {error.status_code}.", reason="model_api_error")
+    except UnexpectedModelBehavior:
+        result = _error("Модель вернула ответ в неподдерживаемом формате.", reason="model_response_error")
+    except Exception:
+        result = _error("Не удалось завершить запрос к модели.", reason="model_request_error")
     else:
         result = await _apply_decision(run.output, context, deps)
 

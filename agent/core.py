@@ -49,6 +49,7 @@ _NAMED_EDIT = re.compile(
     re.IGNORECASE,
 )
 _BEGINNING = re.compile(r"\b(?:в начале|во вступлении|в самом начале)\b", re.IGNORECASE)
+_MIDDLE = re.compile(r"\bв середине\b", re.IGNORECASE)
 _END = re.compile(r"\b(?:в конце|в финале|в самом конце)\b", re.IGNORECASE)
 _TIMECODE = re.compile(r"\d\s*(?:[:–—-]\s*\d|сек|мин|с\b)", re.IGNORECASE)
 _SECTION = re.compile(r"\b(?:в середине|припев\w*|куплет\w*|бридж\w*|интро|аутро|фрагмент\w*|участ\w*)\b",
@@ -58,6 +59,32 @@ _SCOPE_QUESTION = re.compile(
     re.IGNORECASE,
 )
 _TITLE_QUOTES = str.maketrans("", "", '«»"„“”')
+_TIME_VALUE = r"(?:\d+:[0-5]\d|\d+(?:[.,]\d+)?)"
+_INTERVAL_REPLY = re.compile(
+    rf"(?:с\s+)?(?P<start>{_TIME_VALUE})\s*(?:до|по|[-–—])\s*(?P<end>{_TIME_VALUE})"
+    r"(?:\s*с(?:екунд[уы]?)?\.?)?",
+    re.IGNORECASE,
+)
+
+
+def _time_seconds(value: str) -> float:
+    minutes, colon, seconds = value.partition(":")
+    return int(minutes) * 60 + int(seconds) if colon else float(value.replace(",", "."))
+
+
+def _scope_followup(message: str, decision: AgentDecision) -> AgentDecision | None:
+    text = re.sub(r"^(?:(?:а|давай|лучше|тогда)\s+)+", "", message.casefold()).rstrip(" .!?")
+    updates = {"action": "ready", "operation": Operation.REPAINT, "start_s": None,
+               "end_s": None, "position": None, "span_s": None}
+    for pattern, position in ((_BEGINNING, "beginning"), (_MIDDLE, "middle"), (_END, "end")):
+        if pattern.fullmatch(text):
+            return decision.model_copy(update={**updates, "position": position})
+    interval = _INTERVAL_REPLY.fullmatch(text)
+    if interval:
+        return decision.model_copy(update={
+            **updates, "start_s": _time_seconds(interval["start"]), "end_s": _time_seconds(interval["end"]),
+        })
+    return None
 
 
 def build_agent(model: Model, *, use_music_tools: bool = True) -> Agent[AgentDeps, AgentDecision]:
@@ -305,6 +332,9 @@ async def _prepare_tracks(
 
         try:
             options = await search_tracks(deps, query)
+            alternate = " ".join(query.translate(_TITLE_QUOTES).replace("ё", "е").replace("Ё", "Е").split())
+            if not options and alternate and alternate != query:
+                options = await search_tracks(deps, alternate)
         except TrackSearchError as error:
             return _error(str(error), reason="track_search_error")
         if not options:
@@ -331,7 +361,7 @@ async def _prepare_tracks(
         if decision.operation is Operation.MIX_TRACKS:
             role = "первая песня" if role == "source" else "вторая песня"
         return _ask(
-            f"По запросу «{pending.query}» найдено несколько записей для роли «{role}». Выберите номер:",
+            f"По запросу «{pending.query}» найдено несколько записей для роли «{role}». Выберите номер.",
             ask_kind=AskKind.TRACK_CHOICE,
             options=pending.options,
         )
@@ -386,6 +416,8 @@ async def _apply_decision(
         if decision.operation is Operation.REPAINT and decision.position is None and (
             decision.start_s is None or decision.end_s is None
         ):
+            if decision.caption and (decision.source_query or "source" in context.selected):
+                context.pending_interval = decision
             return _interval_error()
         options = [ChoiceOption(number=number, label=label) for number, label in enumerate(decision.ask_options, start=1)]
         return _ask(decision.reason or "Уточните, пожалуйста, запрос.", options=options, reason=decision.reason)
@@ -393,17 +425,26 @@ async def _apply_decision(
     if decision.operation is None:
         return _ask("Уточните, что именно нужно сделать с треком.")
     caption = decision.caption.strip() if decision.caption else None
-    if decision.operation is not Operation.MIX_TRACKS and not caption:
+    if decision.operation.needs_caption and not caption:
         return _ask("Уточните, что именно сделать и в каком стиле (caption на английском).")
 
     if decision.operation is Operation.REPAINT and (
         decision.position is None and (decision.start_s is None or decision.end_s is None)
     ):
+        if decision.source_query or "source" in context.selected:
+            context.pending_interval = decision
         return _interval_error()
 
     problem = await _prepare_tracks(decision, context, deps)
     if problem is not None:
         return problem
+
+    if decision.operation is Operation.SEARCH:
+        source = context.selected["source"]
+        context.last_edit = None
+        artists = ", ".join(source.artists)
+        name = f"{source.title} — {artists}" if artists else source.title
+        return TurnResult(kind="ready", message=f"Выбрана запись «{name}».", track=source)
 
     problem = await _resolve_selected(decision, context, deps)
     if problem is not None:
@@ -426,10 +467,16 @@ async def _apply_decision(
         if duration_ms < 3_000:
             return _error("Для правки фрагмента нужна запись длительностью от трёх секунд.")
         duration_s = duration_ms / 1000
+        if decision.span_s is not None and decision.span_s > duration_s:
+            return _error(f"Запрошенный участок длиннее записи ({duration_s:g} с).")
+        span_s = decision.span_s or min(DEFAULT_REPAINT_FRAGMENT_S, duration_s)
         if decision.position == "end":
-            start_s, end_s = max(0, duration_s - DEFAULT_REPAINT_FRAGMENT_S), duration_s
+            start_s = duration_s - span_s
+        elif decision.position == "middle":
+            start_s = (duration_s - span_s) / 2
         else:
-            start_s, end_s = 0, min(DEFAULT_REPAINT_FRAGMENT_S, duration_s)
+            start_s = 0
+        end_s = duration_s if decision.position == "end" else start_s + span_s
 
     try:
         plan = EditPlan(
@@ -455,6 +502,7 @@ async def _apply_decision(
             plan=plan,
             warning="Будет заменён весь микс внутри выделенного участка.",
         )
+        context.last_edit = decision.model_copy(update={"source_query": source.query})
         return TurnResult(
             kind="confirm",
             message=(
@@ -466,6 +514,10 @@ async def _apply_decision(
         )
 
     context.pending_plan = None
+    context.last_edit = (
+        decision.model_copy(update={"source_query": source.query})
+        if decision.operation is not Operation.MIX_TRACKS else None
+    )
     return TurnResult(kind="ready", message=f"План готов: {_plan_text(plan)}", plan=plan)
 
 
@@ -509,23 +561,39 @@ async def run_turn(
         _remember(context, message, result)
         return result
 
-    # Любая новая реплика снимает старые ожидания: подтверждать можно только текущий план.
+    # Любая новая реплика снимает старые ожидания. Короткая правка области продолжает сохранённый запрос.
+    previous_edit = context.pending_interval
+    if previous_edit is None and not context.pending_choices:
+        previous_edit = context.last_edit
     context.pending_choices = []
     context.pending_plan = None
+    context.pending_interval = None
+    if previous_edit and previous_edit.caption and previous_edit.operation in {Operation.RESTYLE_BY_TEXT, Operation.REPAINT}:
+        followup = _scope_followup(message, previous_edit)
+        if followup is not None:
+            result = await _apply_decision(followup, context, deps)
+            _remember(context, message, result)
+            return result
 
     named_edit = _NAMED_EDIT.match(message)
     source_query = named_edit["source"].translate(_TITLE_QUOTES).strip() if named_edit else None
     edit_text = named_edit["edit"] if named_edit else message
     explicit_time = bool(_TIMECODE.search(edit_text))
-    beginning, end = bool(_BEGINNING.search(edit_text)), bool(_END.search(edit_text))
-    whole_track = bool(source_query and not (beginning or end or explicit_time or _SECTION.search(edit_text)))
+    positions = [position for pattern, position in ((_BEGINNING, "beginning"), (_MIDDLE, "middle"), (_END, "end"))
+                 if pattern.search(edit_text)]
+    whole_track = bool(source_query and not (positions or explicit_time or _SECTION.search(edit_text)))
     selected = _selected_metadata(context)
-    if source_query and "source" in context.selected and not _same_query(source_query, context.selected["source"]):
+    new_source = (
+        source_query and "source" in context.selected and not _same_query(source_query, context.selected["source"])
+    )
+    if new_source:
         selected.pop("source", None)
-    prompt = user_prompt(message, selected, context.history, source_query=source_query, whole_track=whole_track)
-    position = None
-    if _LOCAL_EDIT.search(edit_text) and not explicit_time and beginning != end:
-        position = "beginning" if beginning else "end"
+        context.last_edit = None
+    prompt = user_prompt(
+        message, selected, context.history, source_query=source_query, whole_track=whole_track,
+        previous_caption=previous_edit.caption if previous_edit and not new_source else None,
+    )
+    position = positions[0] if _LOCAL_EDIT.search(edit_text) and not explicit_time and len(positions) == 1 else None
     models = (chosen_model, *fallback_models)
     for index, candidate in enumerate(models):
         response = await _request_decision(candidate, prompt, deps, model_timeout,
@@ -535,14 +603,17 @@ async def run_turn(
                 response = response.model_copy(update={"source_query": source_query})
             if whole_track and response.action == "ready" and response.operation is Operation.REPAINT:
                 response = response.model_copy(update={
-                    "operation": Operation.RESTYLE_BY_TEXT, "start_s": None, "end_s": None, "position": None,
+                    "operation": Operation.RESTYLE_BY_TEXT, "start_s": None, "end_s": None,
+                    "position": None, "span_s": None,
                 })
             if position and response.action == "ready" and response.operation is Operation.REPAINT:
-                response = response.model_copy(update={"position": position, "start_s": None, "end_s": None})
+                response = response.model_copy(update={
+                    "position": position, "start_s": None, "end_s": None, "span_s": None,
+                })
             wrong_scope = position and response.action == "ready" and response.operation is not Operation.REPAINT
             incomplete = response.action == "ready" and (
                 response.operation is None
-                or (response.operation is not Operation.MIX_TRACKS and not (response.caption or "").strip())
+                or (response.operation.needs_caption and not (response.caption or "").strip())
             )
             clarification = " ".join((response.reason or "", *response.ask_options))
             if whole_track and response.action == "ask" and _SCOPE_QUESTION.search(clarification):

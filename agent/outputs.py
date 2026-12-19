@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class Operation(str, Enum):
+    SEARCH = "search"
     RESTYLE_BY_TEXT = "restyle_by_text"
     RESTYLE_BY_REFERENCE = "restyle_by_reference"
     REPAINT = "repaint"
@@ -17,6 +18,10 @@ class Operation(str, Enum):
     @property
     def needs_second_track(self) -> bool:
         return self in {Operation.RESTYLE_BY_REFERENCE, Operation.MIX_TRACKS}
+
+    @property
+    def needs_caption(self) -> bool:
+        return self not in {Operation.SEARCH, Operation.MIX_TRACKS}
 
 
 class AskKind(str, Enum):
@@ -39,9 +44,11 @@ class EditPlan(BaseModel):
 
     @model_validator(mode="after")
     def validate_shape(self) -> EditPlan:
+        if self.operation is Operation.SEARCH:
+            raise ValueError("Поиск возвращает запись без плана правки.")
         if not self.source_id:
             raise ValueError("План требует source_id.")
-        if self.operation is not Operation.MIX_TRACKS and not (self.caption and self.caption.strip()):
+        if self.operation.needs_caption and not (self.caption and self.caption.strip()):
             raise ValueError("План требует source_id и caption.")
         if self.operation is Operation.RESTYLE_BY_TEXT and self.reference_id:
             raise ValueError("restyle_by_text не использует reference_id.")
@@ -130,6 +137,7 @@ class TurnResult(BaseModel):
     kind: Literal["ask", "confirm", "ready", "error"]
     message: str
     plan: EditPlan | None = None
+    track: TrackRef | None = None
     plan_id: str | None = None
     options: list[ChoiceOption] = Field(default_factory=list)
     ask_kind: AskKind | None = None
@@ -144,8 +152,9 @@ class AgentDecision(BaseModel):
     source_query: str | None = None
     reference_query: str | None = None
     caption: str | None = None
-    start_s: int | None = None
-    end_s: int | None = None
-    position: Literal["beginning", "end"] | None = None
+    start_s: int | float | None = None
+    end_s: int | float | None = None
+    position: Literal["beginning", "middle", "end"] | None = None
+    span_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     reason: str | None = None
     ask_options: list[str] = Field(default_factory=list)

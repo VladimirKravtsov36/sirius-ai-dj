@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from yandex_music_search import TrackMatch
 
-from .outputs import AudioRef, PendingChoice, PendingPlan, TrackOption, TrackRef
+from .outputs import AgentDecision, AudioRef, PendingChoice, PendingPlan, TrackOption, TrackRef
 
 
 SearchFn = Callable[[str], Sequence[TrackMatch]]
@@ -24,6 +24,8 @@ class ConversationContext(BaseModel):
     selected: dict[str, TrackRef] = Field(default_factory=dict)
     pending_choices: list[PendingChoice] = Field(default_factory=list)
     pending_plan: PendingPlan | None = None
+    pending_interval: AgentDecision | None = None
+    last_edit: AgentDecision | None = None
     history: list[str] = Field(default_factory=list)
 
 

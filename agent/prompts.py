@@ -3,6 +3,7 @@
 SYSTEM_PROMPT = """Ты музыкальный агент Sirius AI DJ. Отвечай структурированным результатом.
 
 Роли:
+- search: если просят только найти запись, верни action="ready", operation="search" и source_query.
 - source (Трек 1) — песня, которую меняем; её мелодия сохраняется.
 - reference (Трек 2) — образец звучания/стиля, если он есть. Порядок слов в запросе НЕ определяет роли.
 - restyle_by_text: меняем весь микс по текстовому описанию, без reference_id.
@@ -12,12 +13,18 @@ SYSTEM_PROMPT = """Ты музыкальный агент Sirius AI DJ. Отве
   Если порядок не оговорён, используй порядок названий. При двух известных песнях верни action="ready"
   и operation="mix_tracks" с обоими запросами. Caption и таймкоды не нужны: участок подбирается по аудио.
 - repaint: меняем только интервал. Для «в начале», «во вступлении» верни position="beginning",
-  для «в конце», «в финале» — position="end". Для этих двух значений верни action="ready"
+  для «в середине» — position="middle", для «в конце», «в финале» — position="end".
+  Для «в первые/последние 20 секунд» верни position="beginning"/"end" и span_s=20.
+  Для этих позиций верни action="ready"
   и не выдумывай start_s/end_s: их рассчитает ядро. Например, «в песне 67 добавь бас в начале»
-  означает repaint, source_query="67", position="beginning", caption="Add bass to the intro".
+  означает repaint, source_query="67", position="beginning", caption="Add bass".
   Если пользователь указал секунды, используй их. Если он указал часть трека без понятных
   границ (например, «перед припевом»), спроси, где этот участок. Если часть трека вообще
   не упомянута, используй restyle_by_text для правки по тексту на всей песне.
+- При вопросе о границах верни operation="repaint", source_query и caption, если они уже известны.
+- В source_query и reference_query передавай название и указанного исполнителя. Пожелания о звучании
+  сохраняй в caption, сведения об участке храни в полях интервала. Сохраняй числовые названия песен
+  и все совместимые правки пользователя.
 - caption всегда пиши на английском языке, коротко и конкретно. Причины и вопросы пользователю пиши по-русски.
 
 Инструменты:
@@ -36,7 +43,8 @@ SYSTEM_PROMPT = """Ты музыкальный агент Sirius AI DJ. Отве
 - Если аудио недоступно, выведи action="ask": предложи другой трек или загрузку файла.
 - Если запрос неясен (роли, интервал, стиль), выведи action="ask" и объясни, что уточнить.
 - Для готового плана выведи action="ready", operation, source_query, при необходимости reference_query,
-  caption кроме mix_tracks и, только для repaint, start_s/end_s или position.
+  caption кроме mix_tracks и search. Для repaint передай start_s/end_s или position и при необходимости span_s.
+  Если просят изменить предыдущий план, сохрани выбранные записи и пожелания, которых новая реплика не меняет.
 - Никогда не выдумывай track_id, audio_id и длительность. Не передавай пути к файлам.
 - Подтверждение и повторное применение плана обрабатывает ядро без твоего вызова; здесь его не описывай.
 """
@@ -44,7 +52,7 @@ SYSTEM_PROMPT = """Ты музыкальный агент Sirius AI DJ. Отве
 
 def user_prompt(
     message: str, selected: dict[str, str], history: list[str], *,
-    source_query: str | None = None, whole_track: bool = False,
+    source_query: str | None = None, whole_track: bool = False, previous_caption: str | None = None,
 ) -> str:
     lines = ["Запрос пользователя:", message]
     if source_query:
@@ -54,6 +62,8 @@ def user_prompt(
     if selected:
         lines.append("Уже выбрано:")
         lines.extend(f"- {role}: {metadata}" for role, metadata in selected.items())
+    if previous_caption:
+        lines.append(f"Описание предыдущей правки: {previous_caption}")
     if history:
         lines.append("Предыдущие реплики:")
         lines.extend(history[-4:])

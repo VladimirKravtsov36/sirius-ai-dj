@@ -5,7 +5,7 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
 from agent import ConversationContext, Operation, run_turn
-from agent.outputs import AudioRef
+from agent.outputs import AskKind, AudioRef, TrackRef
 from yandex_music_search import TrackMatch
 
 
@@ -25,6 +25,56 @@ def demo_audio(track_id, **kwargs):
 
 
 class ModelFallbackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_switches_from_previous_song_to_named_song_and_uses_whole_track(self):
+        context = ConversationContext(selected={
+            "source": TrackRef(role="source", query="67", track_id="gazan:1",
+                               title="67", artists=("Gazan",), audio_id="old-audio"),
+        })
+        calls = []
+
+        def search(query):
+            calls.append(query)
+            return [
+                TrackMatch("bells:1", "Jingle Bells", None, ("Demo",), "First", 123_450),
+                TrackMatch("bells:2", "Jingle Bells", None, ("Demo",), "Second", 123_450),
+            ]
+
+        downloaded = []
+
+        def resolve(track_id, **kwargs):
+            downloaded.append(track_id)
+            return demo_audio(track_id, **kwargs)
+
+        confused = scripted("first-model", {
+            "action": "ask",
+            "reason": "Уточните, к какой песне применить изменение и на каком участке.",
+            "ask_options": ["67 (Gazan)", "Другой трек Jingle Bells"],
+        })
+        backup = scripted("second-model", {
+            "action": "ready", "operation": "repaint", "source_query": "67",
+            "caption": "Add more bells", "position": "beginning", "start_s": 0, "end_s": 15,
+        })
+        switches = []
+        result = await run_turn(
+            "в песне jingle bells добавь больше колоколов", context,
+            model=confused, fallback_models=[backup],
+            on_model_switch=lambda old, new, error: switches.append(error.reason),
+            search=search, resolve_audio=resolve,
+        )
+        self.assertEqual(switches, ["model_response_error"])
+        self.assertEqual(result.ask_kind, AskKind.TRACK_CHOICE)
+        self.assertEqual([option.track_id for option in result.options], ["bells:1", "bells:2"])
+        self.assertEqual(calls, ["jingle bells"])
+        self.assertEqual(downloaded, [])
+
+        picked = await run_turn("2", context, model=backup, search=search, resolve_audio=resolve)
+        self.assertEqual(picked.kind, "ready")
+        self.assertEqual(picked.plan.operation, Operation.RESTYLE_BY_TEXT)
+        self.assertIsNone(picked.plan.start_s)
+        self.assertIsNone(picked.plan.end_s)
+        self.assertEqual(downloaded, ["bells:2"])
+        self.assertEqual(context.selected["source"].track_id, "bells:2")
+
     async def test_switches_on_api_error_and_wrong_scope_before_preparing_audio(self):
         def rate_limit(messages, info):
             raise ModelHTTPError(429, "nemotron-ultra", {"detail": "private mock body"})

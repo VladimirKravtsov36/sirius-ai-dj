@@ -15,7 +15,9 @@ SYSTEM_PROMPT = """Ты музыкальный агент Sirius AI DJ. Отве
   для «в конце», «в финале» — position="end". Для этих двух значений верни action="ready"
   и не выдумывай start_s/end_s: их рассчитает ядро. Например, «в песне 67 добавь бас в начале»
   означает repaint, source_query="67", position="beginning", caption="Add bass to the intro".
-  Если пользователь указал секунды, используй их. Если нет ни интервала, ни позиции, задай ask.
+  Если пользователь указал секунды, используй их. Если он указал часть трека без понятных
+  границ (например, «перед припевом»), спроси, где этот участок. Если часть трека вообще
+  не упомянута, используй restyle_by_text для правки по тексту на всей песне.
 - caption всегда пиши на английском языке, коротко и конкретно. Причины и вопросы пользователю пиши по-русски.
 
 Инструменты:
@@ -23,7 +25,12 @@ SYSTEM_PROMPT = """Ты музыкальный агент Sirius AI DJ. Отве
 - search_tracks ищет записи и возвращает варианты. resolve_audio готовит аудио и возвращает audio_id и длительность.
 
 Правила:
-- Для уже выбранных треков не вызывай search_yandex_tool повторно.
+- Явно названная в новом запросе песня становится исходником. Используй выбранную ранее
+  запись для просьб без нового названия или с явной ссылкой на неё.
+- «В песне Jingle Bells добавь больше колоколов» — action="ready", operation="restyle_by_text",
+  source_query="Jingle Bells", caption="Add more bells". Ядро найдёт записи и предложит
+  выбрать релиз, если результатов несколько.
+- Для уже выбранных треков не вызывай search_tracks повторно.
 - Если вызывал поиск, скопируй точную строку query из вызова в соответствующее поле source_query или reference_query.
 - Если задача и роли ясны, но поиск вернул несколько записей, выведи action="ready" с operation, запросами для ролей и caption. Здесь ready означает, что намерение понятно. Ядро сохранит точные ID из поиска, покажет варианты по очереди и дождётся номеров. Не перечисляй варианты в ask_options и не вызывай resolve_audio для неоднозначного трека.
 - Если аудио недоступно, выведи action="ask": предложи другой трек или загрузку файла.
@@ -35,8 +42,15 @@ SYSTEM_PROMPT = """Ты музыкальный агент Sirius AI DJ. Отве
 """
 
 
-def user_prompt(message: str, selected: dict[str, str], history: list[str]) -> str:
+def user_prompt(
+    message: str, selected: dict[str, str], history: list[str], *,
+    source_query: str | None = None, whole_track: bool = False,
+) -> str:
     lines = ["Запрос пользователя:", message]
+    if source_query:
+        lines.append(f"Исходник явно указан в запросе: {source_query}. Поиск выполнит ядро.")
+    if whole_track:
+        lines.append("Пользователь не указал участок. Примени правку на всём треке.")
     if selected:
         lines.append("Уже выбрано:")
         lines.extend(f"- {role}: {metadata}" for role, metadata in selected.items())

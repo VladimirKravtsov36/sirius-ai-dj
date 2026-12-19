@@ -41,13 +41,26 @@ from .tools import TrackSearchError, resolve_track, resolve_audio_tool, search_t
 
 DEFAULT_REPAINT_FRAGMENT_S = 15
 ModelSwitch = Callable[[Model, Model, TurnResult], None]
-_LOCAL_EDIT = re.compile(r"\b(?:добавь|убери|вставь|замени|измени|усиль|приглуши|сделай)\b", re.IGNORECASE)
+_EDIT_VERB = r"(?:добавь|убери|вставь|замени|измени|усиль|приглуши|сделай)"
+_LOCAL_EDIT = re.compile(rf"\b{_EDIT_VERB}\b", re.IGNORECASE)
+_NAMED_EDIT = re.compile(
+    rf"^(?:пожалуйста,?\s+)?в\s+(?:песне|треке|композиции)\s+"
+    rf'(?P<source>«[^»]+».*?|"[^"]+".*?|[^«"].*?)\s+(?P<edit>{_EDIT_VERB}\s+.+)$',
+    re.IGNORECASE,
+)
 _BEGINNING = re.compile(r"\b(?:в начале|во вступлении|в самом начале)\b", re.IGNORECASE)
 _END = re.compile(r"\b(?:в конце|в финале|в самом конце)\b", re.IGNORECASE)
 _TIMECODE = re.compile(r"\d\s*(?:[:–—-]\s*\d|сек|мин|с\b)", re.IGNORECASE)
+_SECTION = re.compile(r"\b(?:в середине|припев\w*|куплет\w*|бридж\w*|интро|аутро|фрагмент\w*|участ\w*)\b",
+                      re.IGNORECASE)
+_SCOPE_QUESTION = re.compile(
+    r"\b(?:какой (?:песне|трек)|какому треку|участ\w*|секунд\w*|в начале|в конце|на вс[её]м треке)\b",
+    re.IGNORECASE,
+)
+_TITLE_QUOTES = str.maketrans("", "", '«»"„“”')
 
 
-def build_agent(model: Model) -> Agent[AgentDeps, AgentDecision]:
+def build_agent(model: Model, *, use_music_tools: bool = True) -> Agent[AgentDeps, AgentDecision]:
     return Agent(
         model,
         instructions=SYSTEM_PROMPT,
@@ -56,7 +69,7 @@ def build_agent(model: Model) -> Agent[AgentDeps, AgentDecision]:
         tools=[
             Tool(search_yandex_tool, name="search_tracks"),
             Tool(resolve_audio_tool, name="resolve_audio"),
-        ],
+        ] if use_music_tools else [],
     )
 
 
@@ -65,11 +78,11 @@ def _error(message: str, *, reason: str | None = None) -> TurnResult:
 
 
 async def _request_decision(
-    model: Model, prompt: str, deps: AgentDeps, timeout: float | None,
+    model: Model, prompt: str, deps: AgentDeps, timeout: float | None, *, use_music_tools: bool,
 ) -> AgentDecision | TurnResult:
     try:
         async with asyncio.timeout(timeout):
-            run = await build_agent(model).run(prompt, deps=deps)
+            run = await build_agent(model, use_music_tools=use_music_tools).run(prompt, deps=deps)
     except TrackSearchError as error:
         return _error(str(error), reason="track_search_error")
     except ModelHTTPError as error:
@@ -500,16 +513,30 @@ async def run_turn(
     context.pending_choices = []
     context.pending_plan = None
 
-    prompt = user_prompt(message, _selected_metadata(context), context.history)
+    named_edit = _NAMED_EDIT.match(message)
+    source_query = named_edit["source"].translate(_TITLE_QUOTES).strip() if named_edit else None
+    edit_text = named_edit["edit"] if named_edit else message
+    explicit_time = bool(_TIMECODE.search(edit_text))
+    beginning, end = bool(_BEGINNING.search(edit_text)), bool(_END.search(edit_text))
+    whole_track = bool(source_query and not (beginning or end or explicit_time or _SECTION.search(edit_text)))
+    selected = _selected_metadata(context)
+    if source_query and "source" in context.selected and not _same_query(source_query, context.selected["source"]):
+        selected.pop("source", None)
+    prompt = user_prompt(message, selected, context.history, source_query=source_query, whole_track=whole_track)
     position = None
-    if _LOCAL_EDIT.search(message) and not _TIMECODE.search(message):
-        beginning, end = bool(_BEGINNING.search(message)), bool(_END.search(message))
-        if beginning != end:
-            position = "beginning" if beginning else "end"
+    if _LOCAL_EDIT.search(edit_text) and not explicit_time and beginning != end:
+        position = "beginning" if beginning else "end"
     models = (chosen_model, *fallback_models)
     for index, candidate in enumerate(models):
-        response = await _request_decision(candidate, prompt, deps, model_timeout)
+        response = await _request_decision(candidate, prompt, deps, model_timeout,
+                                           use_music_tools=source_query is None)
         if isinstance(response, AgentDecision):
+            if source_query and response.action == "ready":
+                response = response.model_copy(update={"source_query": source_query})
+            if whole_track and response.action == "ready" and response.operation is Operation.REPAINT:
+                response = response.model_copy(update={
+                    "operation": Operation.RESTYLE_BY_TEXT, "start_s": None, "end_s": None, "position": None,
+                })
             if position and response.action == "ready" and response.operation is Operation.REPAINT:
                 response = response.model_copy(update={"position": position, "start_s": None, "end_s": None})
             wrong_scope = position and response.action == "ready" and response.operation is not Operation.REPAINT
@@ -517,7 +544,11 @@ async def run_turn(
                 response.operation is None
                 or (response.operation is not Operation.MIX_TRACKS and not (response.caption or "").strip())
             )
-            if wrong_scope:
+            clarification = " ".join((response.reason or "", *response.ask_options))
+            if whole_track and response.action == "ask" and _SCOPE_QUESTION.search(clarification):
+                response = _error("Модель запросила уточнение для уже указанного трека и правки.",
+                                  reason="model_response_error")
+            elif wrong_scope:
                 response = _error("Модель предложила правку всего трека вместо нужного участка.",
                                   reason="model_response_error")
             elif incomplete and fallback_models:

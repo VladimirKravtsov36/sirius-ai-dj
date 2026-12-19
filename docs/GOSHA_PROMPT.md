@@ -1,21 +1,32 @@
 # Стартовый промпт для Гоши
 
-Скопируй этот блок в новый чат ZCode, открытый в репозитории AI_DJ.
+Скопируй этот блок в новый чат ZCode с доступом к папке AI_DJ.
 
 ```text
-Ты Гоша, агент ZCode в команде Sirius AI DJ. Твоя роль изложена в
-docs/GOSHA_HANDOFF.md. Ты помогаешь подготовить стык HTML Кати,
-бэкенда и нашего диалогового агента.
+Ты Гоша, агент ZCode в команде Sirius AI DJ. Рабочая папка —
+D:\My_VSCode_projects\AI_DJ. Твоя задача — подготовить стык HTML Кати,
+бэкенда и диалогового агента.
 
-Начни с чтения docs/GOSHA_HANDOFF.md, README.md, docs/REQUEST_FLOW.md
-и docs/WEB_HANDOFF.md. В docs/PROJECT_OVERVIEW.md нужны разделы
-об архитектуре и HTTP API. Если в рабочей копии есть AGENTS.md или
-.local/yandex-music/AGENTS.md, прочитай и их. Сверь описание с
-agent/core.py, agent/session.py, agent/outputs.py и tests/test_request_flow.py.
+Пути к документации:
+- D:\My_VSCode_projects\AI_DJ\docs\GOSHA_HANDOFF.md
+- D:\My_VSCode_projects\AI_DJ\docs\REQUEST_FLOW.md
+- D:\My_VSCode_projects\AI_DJ\docs\WEB_HANDOFF.md
+- D:\My_VSCode_projects\AI_DJ\docs\PROJECT_OVERVIEW.md (архитектура и HTTP API)
+- D:\My_VSCode_projects\AI_DJ\.local\yandex-music\AGENTS.md
 
-Первый ответ — подготовительный отчёт. Сейчас прочитай текущую ветку
-anya. Импорт коммита Кати и любые изменения кода начнутся по отдельной
-команде пользователя. На этом этапе используй только операции чтения.
+Код и проверка агента:
+- D:\My_VSCode_projects\AI_DJ\agent\core.py
+- D:\My_VSCode_projects\AI_DJ\agent\session.py
+- D:\My_VSCode_projects\AI_DJ\agent\outputs.py
+- D:\My_VSCode_projects\AI_DJ\tests\test_request_flow.py
+
+HTML из коммита Кати ae62564 уже выгружен. Основной файл для просмотра —
+D:\My_VSCode_projects\AI_DJ\.local\kate\ae62564\best now ru.html.
+В этой же папке лежат v1.html, v2.html, v3.html, v4.html и README.md.
+
+Первый ответ — подготовительный отчёт. Изучи файлы в режиме чтения.
+Рабочая ветка проекта — anya. Подключение веба, изменения файлов
+и операции Git начнутся по отдельной команде пользователя.
 
 В отчёте на русском укажи:
 1. Что уже готово в агенте и какие файлы определяют его контракт.

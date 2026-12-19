@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
+from collections.abc import Callable, Sequence
+
 from pydantic import ValidationError
 from pydantic_ai import Agent, Tool
 from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
@@ -35,6 +39,14 @@ from .session import (
 from .tools import TrackSearchError, resolve_track, resolve_audio_tool, search_tracks, search_yandex_tool
 
 
+DEFAULT_REPAINT_FRAGMENT_S = 15
+ModelSwitch = Callable[[Model, Model, TurnResult], None]
+_LOCAL_EDIT = re.compile(r"\b(?:добавь|убери|вставь|замени|измени|усиль|приглуши|сделай)\b", re.IGNORECASE)
+_BEGINNING = re.compile(r"\b(?:в начале|во вступлении|в самом начале)\b", re.IGNORECASE)
+_END = re.compile(r"\b(?:в конце|в финале|в самом конце)\b", re.IGNORECASE)
+_TIMECODE = re.compile(r"\d\s*(?:[:–—-]\s*\d|сек|мин|с\b)", re.IGNORECASE)
+
+
 def build_agent(model: Model) -> Agent[AgentDeps, AgentDecision]:
     return Agent(
         model,
@@ -52,6 +64,36 @@ def _error(message: str, *, reason: str | None = None) -> TurnResult:
     return TurnResult(kind="error", message=message, reason=reason or message)
 
 
+async def _request_decision(
+    model: Model, prompt: str, deps: AgentDeps, timeout: float | None,
+) -> AgentDecision | TurnResult:
+    try:
+        async with asyncio.timeout(timeout):
+            run = await build_agent(model).run(prompt, deps=deps)
+    except TrackSearchError as error:
+        return _error(str(error), reason="track_search_error")
+    except ModelHTTPError as error:
+        if error.status_code == 429:
+            return _error("Модель достигла лимита запросов или токенов (HTTP 429).", reason="model_rate_limit")
+        if error.status_code == 404:
+            return _error("API не нашёл выбранную модель (HTTP 404).", reason="model_not_found")
+        return _error(f"API модели вернул ошибку HTTP {error.status_code}.", reason="model_api_error")
+    except TimeoutError:
+        return _error("Модель не ответила за отведённое время.", reason="model_timeout")
+    except UnexpectedModelBehavior:
+        return _error("Модель вернула ответ в неподдерживаемом формате.", reason="model_response_error")
+    except Exception:
+        return _error("Не удалось завершить запрос к модели.", reason="model_request_error")
+
+    decision = run.output
+    if decision.action == "error":
+        return _error(
+            "Модель не смогла составить план. Уточните название трека и желаемую правку.",
+            reason="model_declined",
+        )
+    return decision
+
+
 def _ask(
     message: str,
     *,
@@ -66,7 +108,7 @@ def _plan_text(plan: EditPlan) -> str:
     if plan.operation is Operation.MIX_TRACKS:
         return "автоматический переход от первой песни ко второй"
     if plan.operation is Operation.REPAINT:
-        return f"{plan.operation.value}: {plan.start_s}–{plan.end_s} с, caption: {plan.caption}"
+        return f"{plan.operation.value}: {plan.start_s:g}–{plan.end_s:g} с, caption: {plan.caption}"
     if plan.reference_id:
         return f"{plan.operation.value}: source={plan.source_id}, reference={plan.reference_id}, caption={plan.caption}"
     return f"{plan.operation.value}: source={plan.source_id}, caption={plan.caption}"
@@ -141,7 +183,7 @@ def _unavailable_result(role: str, detail: str) -> TurnResult:
 
 def _interval_error() -> TurnResult:
     return _ask(
-        "Уточните интервал в секундах, который нужно заменить (например, 32–48).",
+        "Укажи интервал в секундах (например, 32–48) или выбери начало либо конец трека.",
         ask_kind=AskKind.INTERVAL,
         options=[ChoiceOption(number=1, label="Указать интервал в секундах")],
     )
@@ -327,11 +369,10 @@ async def _apply_decision(
     context: ConversationContext,
     deps: AgentDeps,
 ) -> TurnResult:
-    if decision.action == "error":
-        return _error(decision.reason or "Агент не смог обработать запрос.", reason=decision.reason)
-
     if decision.action == "ask":
-        if decision.operation is Operation.REPAINT and (decision.start_s is None or decision.end_s is None):
+        if decision.operation is Operation.REPAINT and decision.position is None and (
+            decision.start_s is None or decision.end_s is None
+        ):
             return _interval_error()
         options = [ChoiceOption(number=number, label=label) for number, label in enumerate(decision.ask_options, start=1)]
         return _ask(decision.reason or "Уточните, пожалуйста, запрос.", options=options, reason=decision.reason)
@@ -342,7 +383,9 @@ async def _apply_decision(
     if decision.operation is not Operation.MIX_TRACKS and not caption:
         return _ask("Уточните, что именно сделать и в каком стиле (caption на английском).")
 
-    if decision.operation is Operation.REPAINT and (decision.start_s is None or decision.end_s is None):
+    if decision.operation is Operation.REPAINT and (
+        decision.position is None and (decision.start_s is None or decision.end_s is None)
+    ):
         return _interval_error()
 
     problem = await _prepare_tracks(decision, context, deps)
@@ -360,13 +403,28 @@ async def _apply_decision(
     if decision.operation.needs_second_track and (reference is None or not reference.audio_id):
         return _error("Второй трек не подготовлен.")
 
+    start_s = decision.start_s
+    end_s = decision.end_s
+    if decision.operation is Operation.REPAINT and (start_s is None or end_s is None):
+        duration_ms = source.effective_duration_ms
+        if duration_ms is None:
+            return _ask("Не удалось определить длительность записи. Укажи интервал в секундах.",
+                        ask_kind=AskKind.INTERVAL)
+        if duration_ms < 3_000:
+            return _error("Для правки фрагмента нужна запись длительностью от трёх секунд.")
+        duration_s = duration_ms / 1000
+        if decision.position == "end":
+            start_s, end_s = max(0, duration_s - DEFAULT_REPAINT_FRAGMENT_S), duration_s
+        else:
+            start_s, end_s = 0, min(DEFAULT_REPAINT_FRAGMENT_S, duration_s)
+
     try:
         plan = EditPlan(
             operation=decision.operation,
             source_id=source.audio_id,
             reference_id=reference.audio_id if decision.operation.needs_second_track and reference else None,
-            start_s=decision.start_s if decision.operation is Operation.REPAINT else None,
-            end_s=decision.end_s if decision.operation is Operation.REPAINT else None,
+            start_s=start_s if decision.operation is Operation.REPAINT else None,
+            end_s=end_s if decision.operation is Operation.REPAINT else None,
             caption=caption if decision.operation is not Operation.MIX_TRACKS else None,
         )
     except ValidationError as error:
@@ -405,6 +463,9 @@ async def run_turn(
     model: Model | None = None,
     search: SearchFn | None = None,
     resolve_audio: ResolverFn | None = None,
+    fallback_models: Sequence[Model] = (),
+    on_model_switch: ModelSwitch | None = None,
+    model_timeout: float | None = None,
 ) -> TurnResult:
     """Обработать одну реплику. Контекст меняется на месте; модель и IO внедряются."""
     message = message.strip()
@@ -440,24 +501,35 @@ async def run_turn(
     context.pending_plan = None
 
     prompt = user_prompt(message, _selected_metadata(context), context.history)
-    try:
-        run = await build_agent(chosen_model).run(prompt, deps=deps)
-    except TrackSearchError as error:
-        result = _error(str(error), reason="track_search_error")
-    except ModelHTTPError as error:
-        if error.status_code == 429:
-            result = _error(
-                "Модель достигла лимита запросов или токенов. Повторите через минуту.",
-                reason="model_rate_limit",
+    position = None
+    if _LOCAL_EDIT.search(message) and not _TIMECODE.search(message):
+        beginning, end = bool(_BEGINNING.search(message)), bool(_END.search(message))
+        if beginning != end:
+            position = "beginning" if beginning else "end"
+    models = (chosen_model, *fallback_models)
+    for index, candidate in enumerate(models):
+        response = await _request_decision(candidate, prompt, deps, model_timeout)
+        if isinstance(response, AgentDecision):
+            if position and response.action == "ready" and response.operation is Operation.REPAINT:
+                response = response.model_copy(update={"position": position, "start_s": None, "end_s": None})
+            wrong_scope = position and response.action == "ready" and response.operation is not Operation.REPAINT
+            incomplete = response.action == "ready" and (
+                response.operation is None
+                or (response.operation is not Operation.MIX_TRACKS and not (response.caption or "").strip())
             )
-        else:
-            result = _error(f"API модели вернул ошибку HTTP {error.status_code}.", reason="model_api_error")
-    except UnexpectedModelBehavior:
-        result = _error("Модель вернула ответ в неподдерживаемом формате.", reason="model_response_error")
-    except Exception:
-        result = _error("Не удалось завершить запрос к модели.", reason="model_request_error")
-    else:
-        result = await _apply_decision(run.output, context, deps)
+            if wrong_scope:
+                response = _error("Модель предложила правку всего трека вместо нужного участка.",
+                                  reason="model_response_error")
+            elif incomplete and fallback_models:
+                response = _error("Модель вернула неполный план.", reason="model_response_error")
+            else:
+                result = await _apply_decision(response, context, deps)
+                break
+        result = response
+        if result.reason == "track_search_error" or index + 1 == len(models):
+            break
+        if on_model_switch is not None:
+            on_model_switch(candidate, models[index + 1], result)
 
     _remember(context, message, result)
     return result

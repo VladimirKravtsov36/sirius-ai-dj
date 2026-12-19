@@ -8,6 +8,12 @@ from pydantic_ai.models import Model
 
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 FREE_MODEL_PRIORITY = ("nvidia/nemotron-3-ultra", "deepseek/", "mistralai/", "nvidia/")
+AUTO_OPENROUTER_MODELS = (
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "z-ai/glm-5.3:free",
+)
 
 
 def choose_free_model() -> str:

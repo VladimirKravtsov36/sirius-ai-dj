@@ -34,8 +34,8 @@ class EditPlan(BaseModel):
     source_id: str
     caption: str | None = None
     reference_id: str | None = None
-    start_s: int | None = None
-    end_s: int | None = None
+    start_s: int | float | None = None
+    end_s: int | float | None = None
 
     @model_validator(mode="after")
     def validate_shape(self) -> EditPlan:
@@ -146,5 +146,6 @@ class AgentDecision(BaseModel):
     caption: str | None = None
     start_s: int | None = None
     end_s: int | None = None
+    position: Literal["beginning", "end"] | None = None
     reason: str | None = None
     ask_options: list[str] = Field(default_factory=list)

@@ -14,12 +14,12 @@
 </main><script src="results.js"></script><script>
 const $=id=>document.getElementById(id), player=$('player'),g=$('group'),t=$('track');
 const names={max:'МакSим · Знаешь ли ты',link:'Linkin Park · In the End',du:'Rammstein · Du hast',psy:'Slipknot · Psychosocial',wait:'Slipknot · Wait and Bleed'};
-const groups={1:'Сохранение оригинала',2:'Сила изменения',3:'Роль референса',4:'Подготовка референса',5:'Правка фрагмента',6:'Диалог',9:'Зацикленные референсы'};
+const groups={1:'Сохранение оригинала',2:'Сила изменения',3:'Роль референса',4:'Подготовка референса',5:'Правка фрагмента',6:'Диалог',9:'Зацикленные референсы',7:'Шаги × cover strength'};
 const methods={joint:'Весь микс',backing:'Новый минус + вокал',replace:'Замена вокала в A',blend:'75% B + 25% исходного минуса',other:'Другие инструменты',bass:'Бас',drums:'Барабаны',piano:'Пианино'};
 const kinds={'loop-guitar':'Рифф · гитара','loop-duo':'Рифф · гитара и барабаны','loop-chorus':'Припев без вокала','loop-level':'Рифф · гитара с выровненной динамикой',full:'Вся песня',instrumental:'Весь минус',hook:'30 секунд', 'hook-inst':'30 секунд минуса',montage:'3 × 10 сек',guitar:'Гитара',drums:'Барабаны',band:'Гитара, бас и барабаны'};
 let active='',now='',only=false,hide=false,order=[],position={},stars=new Set(),last='';
 try{stars=new Set(JSON.parse(localStorage.djStars||'[]'))}catch{}
-for(const k of [1,3,4,2,5,6,9])g.add(new Option(k+' · '+groups[k],k));
+for(const k of [1,3,4,2,5,6,9,7])g.add(new Option(k+' · '+groups[k],k));
 function button(parent,label,fn,on=false){let b=document.createElement('button');b.textContent=label;b.onclick=fn;if(on)b.className='active';parent.append(b);return b}
 function listen(id,key,seek){
  let play=!player.paused||!active;
@@ -30,6 +30,7 @@ function listen(id,key,seek){
 }
 player.onerror=()=>{$('msg').textContent='Файл ещё не доступен. Дождись синхронизации или открой серверный плеер.'};
 function describe(r){
+ if(r.group===7)return r.actual_steps+' шаг. · strength '+r.strength.toFixed(2)+' · '+r.seconds+' с';
  if(r.group===3)return ('ABF'.includes(r.tag)?'Краткий':'Подробный')+' промпт · '+(r.ref?names[r.ref]:'без референса');
  if(r.group===4||r.group===9)return kinds[r.kind]+' · '+names[r.ref];
  if(r.group===6)return (r.parent?'Из предыдущей версии':'От оригинала')+' · шаг '+r.tag.slice(-1);
@@ -37,7 +38,7 @@ function describe(r){
 }
 function render(){
  let all=window.results||[],ok=all.filter(r=>r.ok),batch=ok.filter(r=>r.group==g.value);
- $('count').textContent=ok.length+' / 158 готово · '+(all.length-ok.length)+' ошибок';
+ $('count').textContent=ok.length+' / 188 готово · '+(all.length-ok.length)+' ошибок';
  let prev=t.value;t.replaceChildren();
  for(const key of new Set(batch.map(r=>r.t)))t.add(new Option(names[key],key));
  if(batch.some(r=>r.t===prev))t.value=prev;

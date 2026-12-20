@@ -8,6 +8,8 @@ import torch
 from acestep.handler import AceStepHandler
 from acestep.inference import GenerationConfig, GenerationParams, generate_music
 from plan import jobs
+from contextlib import nullcontext
+from steps import step_trial
 
 home=Path('/workspace/ai-dj/night')
 work,web,state=[home/k for k in ('work','web','state')]
@@ -85,18 +87,20 @@ def run(j):
         duration=-1.,bpm=None,chunk_mask_mode='explicit',
         repainting_start=(a-l)/sr if local else 0.,repainting_end=(b-l)/sr if local else -1.,
         repaint_mode='balanced',repaint_strength=.5,repaint_latent_crossfade_frames=10,
-        repaint_wav_crossfade_sec=.05,inference_steps=8,guidance_scale=1.,shift=3.,infer_method='ode',
+        repaint_wav_crossfade_sec=.05,inference_steps=j.get('steps',8),guidance_scale=1.,shift=3.,infer_method='ode',
         seed=j['seed'],thinking=False,use_cot_caption=False,use_cot_metas=False,use_cot_language=False)
     config=GenerationConfig(batch_size=1,use_random_seed=False,seeds=[j['seed']],audio_format='wav')
     torch.cuda.reset_peak_memory_stats()
     reuse={'replace':'A','blend':'B'}.get(m)
     cache=work/(i+'.wav')
     start=time.monotonic()
+    counts={}
     if reuse:
         y=read(work/f'1-{t}-{reuse}.wav')
     else:
-        result=generate_music(dit_handler=handler,llm_handler=None,params=params,config=config,save_dir=str(tmp))
-        if not result.success: raise RuntimeError(result.error or 'ACE')
+        with (step_trial(handler.model,j["steps"]) if j["group"]==7 else nullcontext({})) as counts:
+            result=generate_music(dit_handler=handler,llm_handler=None,params=params,config=config,save_dir=str(tmp))
+            if not result.success: raise RuntimeError(result.error or 'ACE')
         path=Path(result.audios[0]['path'])
         y=read(path)
         if path.parent==tmp: path.unlink()
@@ -141,7 +145,7 @@ def run(j):
     if local or (j['group']==1 and j['seed']==42) or i in ['3-max-D','3-link-D']:
         shutil.copyfile(path,work/(i+'-mix.wav'))
     chunks=mixed[:len(mixed)//sr*sr].reshape(-1,sr,2)
-    return dict(seconds=sec,peakGB=round(torch.cuda.max_memory_allocated()/1e9,2),
+    return dict(**counts,seconds=sec,peakGB=round(torch.cuda.max_memory_allocated()/1e9,2),
         duration=round(len(mixed)/sr,3),rms=round(rms(mixed),5),delta=round(rms(mixed-raw),5),
         quietSeconds=int((np.mean(chunks**2,axis=(1,2))<1e-8).sum()),pcm=local,
         sha256=hashlib.sha256(out.read_bytes()).hexdigest())

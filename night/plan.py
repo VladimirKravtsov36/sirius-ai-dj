@@ -50,6 +50,10 @@ for seed in [43,44]:
 for t,r,_ in pairs[:2]:
     for k,kind in zip('ABCD',['loop-guitar','loop-duo','loop-chorus','loop-level']):
         add(9,t,k,styles[r],ref=r,kind=kind)
-assert len(jobs)==len({j['id'] for j in jobs})==158
+for t,r,_ in pairs[:2]:
+    for strength in (.25,.50,.75):
+        for steps in (4,8,12,16,20):
+            add(7,t,f's{steps:02}-c{int(strength*100)}',styles[r],strength,ref=r,steps=steps)
+assert len(jobs)==len({j['id'] for j in jobs})==188
 if __name__=='__main__':
     print(json.dumps(jobs,indent=2))

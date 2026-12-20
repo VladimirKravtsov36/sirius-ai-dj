@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sirius • Ночное прослушивание</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111416;color:#f7f8f2;font:15px system-ui}main{max-width:1020px;margin:auto;padding:20px}header,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;font-size:12px;letter-spacing:2px;color:#bfee77}section{position:sticky;top:0;background:#111416;padding:10px 0 16px;z-index:1;border-bottom:1px solid #394044}h1{font-size:clamp(20px,4vw,36px);margin:8px 0 15px;letter-spacing:-.04em}button,select,a{border:1px solid #41464a;border-radius:10px;background:#1e2427;padding:10px 14px;color:inherit;font:inherit;cursor:pointer;text-decoration:none;max-width:100%}button:hover,a:hover{border-color:#bfee77}button.active{background:#c6fa83;color:#121710;border-color:#c6fa83}small,p{color:#a6b0b6;line-height:1.55}p{margin:8px 0}audio{display:block;width:100%;margin:12px 0;height:40px}article{display:flex;gap:9px;align-items:center;padding:11px 0;border-bottom:1px solid #2c3336}article button:first-child{flex:1;text-align:left}article small{display:block}button.active small{color:#415533}#note{font-size:13px;overflow:auto;max-height:62px}#msg{color:#ffb88e}#count{letter-spacing:0}input{accent-color:#c6fa83}#blind{color:#bfee77}footer{margin-top:22px} @media(max-width:600px){main{padding:10px}button,select,a{font-size:13px;padding:8px}article{gap:4px}section{position:static}}
+</style>
+<main><header>SIRIUS / AI DJ <span id="count"></span></header>
+<section><h1>Ночное прослушивание</h1>
+<div class="row"><select id="group" aria-label="Серия"></select><select id="track" aria-label="Трек"></select><button id="fav">☆ Избранное</button><button id="blind">Слепое A/B</button></div>
+<audio id="player" controls preload="metadata"></audio>
+<div id="controls" class="row"></div><p id="note"></p><div id="msg"></div></section>
+<p id="info"></p><div id="list"></div>
+<footer><small>Нажми на вариант, чтобы переключиться с той же секунды. Избранное хранится в этом браузере. В слепом режиме номер варианта скрыт до повторного нажатия. ↓ скачивает MP3.</small></footer>
+</main><script src="results.js"></script><script>
+const $=id=>document.getElementById(id), player=$('player'),g=$('group'),t=$('track');
+const names={max:'МакSим · Знаешь ли ты',link:'Linkin Park · In the End',du:'Rammstein · Du hast',psy:'Slipknot · Psychosocial',wait:'Slipknot · Wait and Bleed'};
+const groups={1:'Сохранение оригинала',2:'Сила изменения',3:'Роль референса',4:'Подготовка референса',5:'Правка фрагмента',6:'Диалог'};
+const methods={joint:'Весь микс',backing:'Новый минус + вокал',replace:'Замена вокала в A',blend:'75% B + 25% исходного минуса',other:'Другие инструменты',bass:'Бас',drums:'Барабаны',piano:'Пианино'};
+const kinds={full:'Вся песня',instrumental:'Весь минус',hook:'30 секунд', 'hook-inst':'30 секунд минуса',montage:'3 × 10 сек',guitar:'Гитара',drums:'Барабаны',band:'Гитара, бас и барабаны'};
+let active='',now='',only=false,hide=false,order=[],position={},stars=new Set(),last='';
+try{stars=new Set(JSON.parse(localStorage.djStars||'[]'))}catch{}
+for(const k of [1,3,4,2,5,6])g.add(new Option(k+' · '+groups[k],k));
+function button(parent,label,fn,on=false){let b=document.createElement('button');b.textContent=label;b.onclick=fn;if(on)b.className='active';parent.append(b);return b}
+function listen(id,key,seek){
+ let play=!player.paused||!active;
+ if(now)position[now]=player.currentTime;
+ active=id;now=key;player.src=id+'.mp3';$('msg').textContent='';
+ player.onloadedmetadata=()=>{player.currentTime=Math.min(seek??position[key]??0,Math.max(0,player.duration-.2));if(play)player.play().catch(()=>{})};
+ render()
+}
+player.onerror=()=>{$('msg').textContent='Файл ещё не доступен. Дождись синхронизации или открой серверный плеер.'};
+function describe(r){
+ if(r.group===3)return ('ABF'.includes(r.tag)?'Краткий':'Подробный')+' промпт · '+(r.ref?names[r.ref]:'без референса');
+ if(r.group===4)return kinds[r.kind]+' · '+names[r.ref];
+ if(r.group===6)return (r.parent?'Из предыдущей версии':'От оригинала')+' · шаг '+r.tag.slice(-1);
+ return methods[r.mode]+(r.window?' · ±'+r.pad+' с':' · '+r.strength)
+}
+function render(){
+ let all=window.results||[],ok=all.filter(r=>r.ok),batch=ok.filter(r=>r.group==g.value);
+ $('count').textContent=ok.length+' / 150 готово · '+(all.length-ok.length)+' ошибок';
+ let prev=t.value;t.replaceChildren();
+ for(const key of new Set(batch.map(r=>r.t)))t.add(new Option(names[key],key));
+ if(batch.some(r=>r.t===prev))t.value=prev;
+ let rows=only?ok.filter(r=>stars.has(r.id)):batch.filter(r=>r.t===t.value);
+ if(hide){if(!order.length)order=rows.map(r=>r.id).sort(()=>Math.random()-.5);rows=order.map(id=>rows.find(r=>r.id===id)).filter(Boolean)}
+ $('fav').className=only?'active':'';$('blind').textContent=hide?'Раскрыть варианты':'Слепое A/B';
+ let c=$('controls');c.replaceChildren();let r=ok.find(x=>x.id===active);
+ let key=only&&r?r.t:t.value;
+ if(key)button(c,'Оригинал',()=>listen(key,key),active===key);
+ if(!hide&&r?.ref)button(c,'Референс · '+names[r.ref],()=>listen(r.ref,'ref'+r.ref));
+ if(rows[0]?.window)button(c,'К правке',()=>listen(rows[0].id,rows[0].t,rows[0].window[0]-2));
+ button(c,'Обновить',refresh);
+ $('note').textContent=hide?'Сравни звучание с оригиналом и отметь понравившиеся версии.':r?names[r.t]+' · '+r.id+' · '+r.prompt+(r.window?' · '+r.window.join('–')+' с':''):names[active]||'Выбери вариант ниже';
+ $('info').textContent=rows.length?rows.length+' вариантов'+(only?' в избранном':''):'Пока нет готовых вариантов в этом разделе.';
+ let list=$('list');list.replaceChildren();
+ rows.forEach((v,i)=>{let a=document.createElement('article');list.append(a);
+ let b=button(a,hide?'Вариант '+(i+1):(only?names[v.t]+' · ':'')+v.tag+'   /   '+describe(v),()=>listen(v.id,v.t, v.window&&now!==v.t?v.window[0]-2:undefined),active===v.id);
+ if(!hide){let sub=document.createElement('small');sub.textContent='seed '+v.seed+' · '+v.wall+' с · '+v.peakGB+' ГБ';b.append(sub)}
+ button(a,stars.has(v.id)?'★':'☆',()=>{stars.has(v.id)?stars.delete(v.id):stars.add(v.id);try{localStorage.djStars=JSON.stringify([...stars])}catch{}render()});
+ if(!hide){let down=document.createElement('a');down.href=v.id+'.mp3';down.download=v.id+'.mp3';down.textContent='↓';a.append(down)}
+ })
+}
+function reset(){order=[];only=false;hide=false;render()}
+g.onchange=t.onchange=reset;
+$('blind').onclick=()=>{hide=!hide;order=[];render()};
+$('fav').onclick=()=>{only=!only;order=[];hide=false;render()};
+function refresh(){let s=document.createElement('script');s.src='results.js?'+Date.now();s.onload=()=>{render();s.remove()};document.body.append(s)}
+render();setInterval(refresh,60000);
+</script></html>

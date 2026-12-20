@@ -52,6 +52,11 @@ def update():
         except Exception as e: print('Push failed',e,flush=True)
     shutil.copyfile('night/index.html',folder/'index.html')
     requested=['max.mp3','du.mp3','link.mp3','psy.mp3','wait.mp3']+[r['id']+'.mp3' for r in rows if r['ok']]
+    # Publish partial downloads after wake-up even with a large backlog.
+    missing=[name for name in requested if not (folder/name).is_file()]
+    backlog=len(missing)>30 and args.hours>0
+    if backlog:
+        requested=[name for name in requested if (folder/name).is_file()]+missing[:30]
     (folder/'files.txt').write_text('\n'.join(requested)+'\n')
     run('/usr/bin/rsync','-t','--timeout=90','--files-from='+str(folder/'files.txt'),
         '-e',shlex.join(ssh),args.host+':'+remote+'web/',str(folder)+'/',timeout=2400,cwd=folder)
@@ -59,6 +64,7 @@ def update():
     for r in rows:
         if r['ok']:
             mp3=folder/(r['id']+'.mp3')
+            if not mp3.is_file(): continue
             stat=mp3.stat()
             stamp=(stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns,r['sha256'])
             if verified.get(mp3)!=stamp and hashlib.sha256(mp3.read_bytes()).hexdigest()!=r['sha256']:
@@ -70,11 +76,14 @@ def update():
     p.write_text('window.results='+json.dumps(local)+';')
     p.replace(folder/'results.js')
     print(time.ctime(),len(local),'of',len(jobs),'synced',pushed,flush=True)
+    if backlog: return None
     return len(local)==len(jobs) and pushed and all(not r['ok'] or r['id'] in scores for r in local)
 end=time.time()+3600*args.hours
 while True:
     try:
-        if update(): break
+        done=update()
+        if done: break
+        if done is None and time.time()<end: continue
     except Exception as e:
         print(time.ctime(),e,flush=True)
         if not args.hours: raise

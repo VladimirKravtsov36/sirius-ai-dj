@@ -19,11 +19,11 @@ lock=(folder/'sync.lock').open('w')
 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
 ssh=['/usr/bin/ssh','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
      '-o','ConnectTimeout=12','-o','ServerAliveInterval=12','-o','ServerAliveCountMax=3','-p',str(args.port)]
-if (folder/'known_hosts').exists(): ssh+=['-o','UserKnownHostsFile='+str(folder/'known_hosts')]
+if (folder/'known_hosts').exists(): ssh+=['-o','UserKnownHostsFile=./known_hosts']
 remote='/workspace/ai-dj/night/'
 os.environ['GIT_SSH_COMMAND']='ssh -o BatchMode=yes -o ConnectTimeout=15'
-def run(*a,timeout=90):
-    return subprocess.check_output(a,timeout=timeout)
+def run(*a,timeout=90,cwd=None):
+    return subprocess.check_output(a,timeout=timeout,cwd=cwd)
 def push():
     if run('git','branch','--show-current').strip()!=b'vova_experiments':
         raise RuntimeError('wrong branch')
@@ -34,7 +34,7 @@ def push():
         run('git','commit','--only','-m','Update night experiment measurements','--',*paths)
     run('git','push','origin','refs/heads/vova_experiments:refs/heads/vova_experiments')
 def update():
-    raw=run(*ssh,args.host,'cat '+remote+'metrics.json')
+    raw=run(*ssh,args.host,'cat '+remote+'metrics.json',cwd=folder)
     rows=clean(json.loads(raw))
     (folder/'snapshot.json').write_text(json.dumps(rows))
     pushed=not args.push
@@ -47,7 +47,7 @@ def update():
     requested=['max.mp3','du.mp3','link.mp3','psy.mp3','wait.mp3']+[r['id']+'.mp3' for r in rows if r['ok']]
     (folder/'files.txt').write_text('\n'.join(requested)+'\n')
     run('/usr/bin/rsync','-t','--timeout=90','--files-from='+str(folder/'files.txt'),
-        '-e',shlex.join(ssh),args.host+':'+remote+'web/',str(folder)+'/',timeout=2400)
+        '-e',shlex.join(ssh),args.host+':'+remote+'web/',str(folder)+'/',timeout=2400,cwd=folder)
     local=[]
     for r in rows:
         if r['ok']:

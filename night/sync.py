@@ -35,7 +35,13 @@ def push():
     run('git','push','origin','refs/heads/vova_experiments:refs/heads/vova_experiments')
 def update():
     raw=run(*ssh,args.host,'cat '+remote+'metrics.json',cwd=folder)
-    rows=clean(json.loads(raw))
+    records=json.loads(raw)
+    scores=json.loads(run(*ssh,args.host,'cat '+remote+'scores.json || echo "{}"',cwd=folder))
+    for r in records:
+        for key in ('clap','source','reference','pulse'):
+            if key in scores.get(r['id'],{}):
+                r[key]=scores[r['id']][key]
+    rows=clean(records)
     (folder/'snapshot.json').write_text(json.dumps(rows))
     pushed=not args.push
     if args.push:
@@ -60,7 +66,7 @@ def update():
     p.write_text('window.results='+json.dumps(local)+';')
     p.replace(folder/'results.js')
     print(time.ctime(),len(local),'of',len(jobs),'synced',pushed,flush=True)
-    return len(local)==len(jobs) and pushed
+    return len(local)==len(jobs) and pushed and all(not r['ok'] or r['id'] in scores for r in local)
 end=time.time()+3600*args.hours
 while True:
     try:

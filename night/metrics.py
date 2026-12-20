@@ -16,6 +16,11 @@ def clean(rows):
                 v=r[field]
                 if not isinstance(v,(bool,float,int)) or not math.isfinite(v) or not 0<=v<=100000: raise ValueError()
                 j[field]=v
+        for metric in ('clap','source','reference','pulse'):
+            if metric in r:
+                v=r[metric]
+                if not isinstance(v,(float,int)) or not -1.001<=v<=1.001: raise ValueError()
+                j[metric]=v
         if j['ok']:
             digest=r['sha256']
             if len(digest)!=64 or any(c not in 'abcdef0123456789' for c in digest): raise ValueError()

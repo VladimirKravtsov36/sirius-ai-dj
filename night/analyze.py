@@ -51,12 +51,15 @@ def compare(j):
     music,data=features(j['id'],starts)
     source,orig=features(j['t'],starts)
     inputs=processor(audio=list(data),sampling_rate=48000,return_tensors='pt')
-    desc=processor(text=[j['prompt']],return_tensors='pt',padding=True)
+    # Compare every prompt intervention against the same target caption.
+    from plan import styles
+    caption=styles[j['target']] if 'target' in j else j['prompt']
+    desc=processor(text=[caption],return_tensors='pt',padding=True)
     audio=unit(clap.get_audio_features(**inputs))
     text=unit(clap.get_text_features(**desc))
     out={'clap':float((audio@text.T).mean()),'source':float((music*source).sum(1).mean())}
-    if j['ref']:
-        ref,_=features(j['ref'],starts)
+    if j.get('target') or j['ref']:
+        ref,_=features(j.get('target',j['ref']),starts)
         out['reference']=float((music*ref).sum(1).mean())
     corr=[]
     for x,y in zip(orig,data):

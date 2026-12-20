@@ -33,6 +33,7 @@ def push():
         run('git','add','--',*paths)
         run('git','commit','--only','-m','Update night experiment measurements','--',*paths)
     run('git','push','origin','refs/heads/vova_experiments:refs/heads/vova_experiments')
+verified={}
 def update():
     raw=run(*ssh,args.host,'cat '+remote+'metrics.json',cwd=folder)
     records=json.loads(raw)
@@ -58,9 +59,12 @@ def update():
     for r in rows:
         if r['ok']:
             mp3=folder/(r['id']+'.mp3')
-            if hashlib.sha256(mp3.read_bytes()).hexdigest()!=r['sha256']:
+            stat=mp3.stat()
+            stamp=(stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns,r['sha256'])
+            if verified.get(mp3)!=stamp and hashlib.sha256(mp3.read_bytes()).hexdigest()!=r['sha256']:
                 mp3.replace(mp3.with_suffix('.bad'))
                 continue
+            verified[mp3]=stamp
         local.append(r)
     p=folder/'results.tmp'
     p.write_text('window.results='+json.dumps(local)+';')

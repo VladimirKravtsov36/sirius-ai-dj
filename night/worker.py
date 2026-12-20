@@ -86,8 +86,8 @@ def run(j):
         instrumental=not vocal,lyrics='',vocal_language=('ru' if t=='max' else 'de' if t=='du' else 'en') if vocal else 'unknown',
         duration=-1.,bpm=None,chunk_mask_mode='explicit',
         repainting_start=(a-l)/sr if local else 0.,repainting_end=(b-l)/sr if local else -1.,
-        repaint_mode='balanced',repaint_strength=.5,repaint_latent_crossfade_frames=10,
-        repaint_wav_crossfade_sec=.05,inference_steps=j.get('steps',8),guidance_scale=1.,shift=3.,infer_method='ode',
+        repaint_mode='balanced',repaint_strength=j.get('repaint',.5),repaint_latent_crossfade_frames=10,
+        repaint_wav_crossfade_sec=.05,inference_steps=j.get('steps',8),guidance_scale=1.,shift=j.get('shift',3.),cover_noise_strength=j.get('noise',0.),infer_method='ode',
         seed=j['seed'],thinking=False,use_cot_caption=False,use_cot_metas=False,use_cot_language=False)
     config=GenerationConfig(batch_size=1,use_random_seed=False,seeds=[j['seed']],audio_format='wav')
     torch.cuda.reset_peak_memory_stats()
@@ -142,7 +142,7 @@ def run(j):
     sh('ffmpeg','-nostdin','-loglevel','error','-y','-i',path,'-b:a','192k',tmp/'out.mp3')
     shutil.copyfile(tmp/'out.mp3',web/(i+'.part'))
     (web/(i+'.part')).replace(out)
-    if local or (j['group']==1 and j['seed']==42) or i in ['3-max-D','3-link-D']:
+    if j['group']==5 or (j['group']==1 and j['seed']==42) or i in ['3-max-D','3-link-D']:
         shutil.copyfile(path,work/(i+'-mix.wav'))
     chunks=mixed[:len(mixed)//sr*sr].reshape(-1,sr,2)
     return dict(**counts,seconds=sec,peakGB=round(torch.cuda.max_memory_allocated()/1e9,2),
@@ -170,7 +170,7 @@ if __name__=='__main__':
         print('START',j['id'],flush=True)
         for t in (j['t'],j['ref']):
             if not t: continue
-            flag='.six' if j['group'] in (4,5,9) else '.done'
+            flag='.six' if j['group'] in (4,5,9,11,14) else '.done'
             for _ in range(600):
                 if (work/(t+flag)).exists(): break
                 time.sleep(1)

@@ -55,5 +55,8 @@ for t,r,_ in pairs[:2]:
         for steps in (4,8,12,16,20):
             add(7,t,f's{steps:02}-c{int(strength*100)}',styles[r],strength,ref=r,steps=steps)
 assert len(jobs)==len({j['id'] for j in jobs})==188
+from ablations import extend
+extend(jobs,add,pairs,styles,short)
+assert len(jobs)==len({j['id'] for j in jobs})==1688
 if __name__=='__main__':
     print(json.dumps(jobs,indent=2))

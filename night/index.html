@@ -6,7 +6,7 @@
 </style>
 <main><header>SIRIUS / AI DJ <span id="count"></span></header>
 <section><h1>Ночное прослушивание</h1>
-<div class="row"><select id="group" aria-label="Серия"></select><select id="track" aria-label="Трек"></select><button id="fav">☆ Избранное</button><button id="blind">Слепое A/B</button></div>
+<div class="row"><select id="group" aria-label="Серия"></select><select id="track" aria-label="Трек"></select><select id="seed" aria-label="Seed" hidden></select><select id="strength" aria-label="Cover strength" hidden></select><button id="fav">☆ Избранное</button><button id="blind">Слепое A/B</button></div>
 <audio id="player" controls preload="metadata"></audio>
 <div id="controls" class="row"></div><p id="note"></p><div id="msg"></div></section>
 <p id="info"></p><div id="list"></div>
@@ -14,12 +14,12 @@
 </main><script src="results.js"></script><script>
 const $=id=>document.getElementById(id), player=$('player'),g=$('group'),t=$('track');
 const names={max:'МакSим · Знаешь ли ты',link:'Linkin Park · In the End',du:'Rammstein · Du hast',psy:'Slipknot · Psychosocial',wait:'Slipknot · Wait and Bleed'};
-const groups={1:'Сохранение оригинала',2:'Сила изменения',3:'Роль референса',4:'Подготовка референса',5:'Правка фрагмента',6:'Диалог',9:'Зацикленные референсы',7:'Шаги × cover strength'};
+const groups={1:'Сохранение оригинала',2:'Сила изменения',3:'Роль референса',4:'Подготовка референса',5:'Правка фрагмента',6:'Диалог',9:'Зацикленные референсы',7:'Шаги × cover strength',10:'Текст × образец',11:'Инструменты',12:'Расписание шагов',13:'Старт из исходника',14:'Сила локальной правки'};
 const methods={joint:'Весь микс',backing:'Новый минус + вокал',replace:'Замена вокала в A',blend:'75% B + 25% исходного минуса',other:'Другие инструменты',bass:'Бас',drums:'Барабаны',piano:'Пианино'};
 const kinds={'loop-guitar':'Рифф · гитара','loop-duo':'Рифф · гитара и барабаны','loop-chorus':'Припев без вокала','loop-level':'Рифф · гитара с выровненной динамикой',full:'Вся песня',instrumental:'Весь минус',hook:'30 секунд', 'hook-inst':'30 секунд минуса',montage:'3 × 10 сек',guitar:'Гитара',drums:'Барабаны',band:'Гитара, бас и барабаны'};
 let active='',now='',only=false,hide=false,order=[],position={},stars=new Set(),last='';
 try{stars=new Set(JSON.parse(localStorage.djStars||'[]'))}catch{}
-for(const k of [1,3,4,2,5,6,9,7])g.add(new Option(k+' · '+groups[k],k));
+for(const k of [1,3,4,2,5,6,9,7,10,11,12,13,14])g.add(new Option(k+' · '+groups[k],k));
 function button(parent,label,fn,on=false){let b=document.createElement('button');b.textContent=label;b.onclick=fn;if(on)b.className='active';parent.append(b);return b}
 function listen(id,key,seek){
  let play=!player.paused||!active;
@@ -30,6 +30,12 @@ function listen(id,key,seek){
 }
 player.onerror=()=>{$('msg').textContent='Файл ещё не доступен. Дождись синхронизации или открой серверный плеер.'};
 function describe(r){
+ if(r.group===14)return methods[r.mode]+' · repaint '+r.repaint;
+ if(r.group===10&&g.value!=10&&!only)return 'Контроль · монтаж · shift 3 · noise 0';
+ if(r.group===10)return ({neutral:'Нейтрально',genre:'Жанр',detail:'Подробно',conflict:'Другой стиль'})[r.variant.split('-')[0]]+' · '+(r.ref?names[r.ref]:'без образца');
+ if(r.group===11)return kinds[r.kind]||'Бас';
+ if(r.group===12)return 'Shift '+r.shift;
+ if(r.group===13)return 'Cover noise strength '+r.noise;
  if(r.group===7)return r.actual_steps+' шаг. · strength '+r.strength.toFixed(2)+' · '+r.seconds+' с';
  if(r.group===3)return ('ABF'.includes(r.tag)?'Краткий':'Подробный')+' промпт · '+(r.ref?names[r.ref]:'без референса');
  if(r.group===4||r.group===9)return kinds[r.kind]+' · '+names[r.ref];
@@ -38,11 +44,21 @@ function describe(r){
 }
 function render(){
  let all=window.results||[],ok=all.filter(r=>r.ok),batch=ok.filter(r=>r.group==g.value);
- $('count').textContent=ok.length+' / 188 готово · '+(all.length-ok.length)+' ошибок';
+ $('count').textContent=ok.length+' / 1688 готово · '+(all.length-ok.length)+' ошибок';
+ if([11,12,13].includes(+g.value))batch=ok.filter(r=>r.group==g.value||r.variant==='detail-match');
  let prev=t.value;t.replaceChildren();
  for(const key of new Set(batch.map(r=>r.t)))t.add(new Option(names[key],key));
  if(batch.some(r=>r.t===prev))t.value=prev;
  let rows=only?ok.filter(r=>stars.has(r.id)):batch.filter(r=>r.t===t.value);
+ for(const field of ['seed','strength']){
+   const select=$(field),before=select.value;
+   select.hidden=only||+g.value<10||(field==='strength'&&+g.value===14);
+   if(select.hidden)continue;
+   const values=[...new Set(rows.map(r=>String(r[field])))];
+   select.replaceChildren(...values.map(x=>new Option(field+' '+x,x)),new Option('Все '+field,'all'));
+   if(values.includes(before)||before==='all')select.value=before;
+   if(select.value!=='all')rows=rows.filter(r=>String(r[field])===select.value);
+ }
  if(hide){if(!order.length)order=rows.map(r=>r.id).sort(()=>Math.random()-.5);rows=order.map(id=>rows.find(r=>r.id===id)).filter(Boolean)}
  $('fav').className=only?'active':'';$('blind').textContent=hide?'Раскрыть варианты':'Слепое A/B';
  let c=$('controls');c.replaceChildren();let r=ok.find(x=>x.id===active);
@@ -62,7 +78,7 @@ function render(){
  })
 }
 function reset(){order=[];only=false;hide=false;render()}
-g.onchange=t.onchange=reset;
+g.onchange=t.onchange=$('seed').onchange=$('strength').onchange=reset;
 $('blind').onclick=()=>{hide=!hide;order=[];render()};
 $('fav').onclick=()=>{only=!only;order=[];hide=false;render()};
 function refresh(){let s=document.createElement('script');s.src='results.js?'+Date.now();s.onload=()=>{render();s.remove()};document.body.append(s)}

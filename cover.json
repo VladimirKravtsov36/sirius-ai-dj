@@ -1,0 +1,20 @@
+{
+  "success": true,
+  "error": null,
+  "outputs": [
+    {
+      "name": "groove",
+      "cover": 0.68,
+      "path": "/workspace/ai-dj/runs/20261220-210318/genres/backing_edited_groove_20261220_210324.wav",
+      "target": "instrumental",
+      "caption": "Crushing groove metal. Massive low-tuned twin electric guitars, razor-sharp palm-muted stop-start riffs, swaggering syncopated chugs, squealing pinch harmonics, snarling bass, explosive tight kick and cracking snare. A stomping half-time breakdown in the bridge. Dry, raw, heavy, powerful. Instrumental only, no voices. Preserve source structure, melody, chord changes and downbeats, 105 BPM.",
+      "repainting_start": 0.0,
+      "repainting_end": 45.0,
+      "repaint_mode": "balanced",
+      "repaint_strength": 0.5,
+      "seed": 20261219,
+      "seconds": 10.1
+    }
+  ],
+  "elapsed_sec": 13.7
+}

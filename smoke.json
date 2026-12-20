@@ -1,0 +1,19 @@
+{
+  "success": true,
+  "error": null,
+  "outputs": [
+    {
+      "name": "06_breaks_P3",
+      "path": "/workspace/ai-dj/runs/20261220-210003/backing_edited_06_breaks_P3_20261220_210034.wav",
+      "target": "drums",
+      "caption": "Fast intricate drum and bass breakbeats, punchy kick, sharp snare, rolling percussion. Drums only.",
+      "repainting_start": 15.0,
+      "repainting_end": 35.0,
+      "repaint_mode": "balanced",
+      "repaint_strength": 0.5,
+      "seed": 20261219,
+      "seconds": 10.8
+    }
+  ],
+  "elapsed_sec": 26.3
+}

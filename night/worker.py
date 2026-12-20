@@ -37,7 +37,10 @@ def refpath(r,k):
     if k=='instrumental': return stem(r,'no_vocals')
     p=work/f'ref-{r}-{k}.wav'
     if p.exists(): return p
-    if k.startswith('hook'):
+    if k.startswith('loop-'):
+        from loops import loop
+        x=loop(work,r,k)
+    elif k.startswith('hook'):
         a={'du':85,'psy':80}[r]*sr
         x=read(work/(r+'.wav') if k=='hook' else stem(r,'no_vocals'))[a:a+30*sr]
     else:
@@ -163,7 +166,7 @@ if __name__=='__main__':
         print('START',j['id'],flush=True)
         for t in (j['t'],j['ref']):
             if not t: continue
-            flag='.six' if j['group'] in (4,5) else '.done'
+            flag='.six' if j['group'] in (4,5,9) else '.done'
             for _ in range(600):
                 if (work/(t+flag)).exists(): break
                 time.sleep(1)

@@ -6,7 +6,7 @@ attempts=0
 end=$((SECONDS+8*3600))
 while (( SECONDS < end )); do
     if ! tmux has-session -t '=djnight' 2>/dev/null; then
-        if python3 -c 'import json; r=json.load(open("night/metrics.json")); exit(0 if len(r)==150 and all(j["ok"] for j in r) else 1)'; then
+        if python3 -c 'import json; r=json.load(open("night/metrics.json")); exit(0 if len(r)==len(json.load(open("sirius-ai-dj/night/plan.json"))) and all(j["ok"] for j in r) else 1)'; then
             echo "All jobs passed"
             exit 0
         fi

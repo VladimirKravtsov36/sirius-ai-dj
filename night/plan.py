@@ -47,6 +47,9 @@ for seed in [43,44]:
     for j in jobs[:116]:
         if (j['group']==1 and j['tag']=='B') or (j['group']==3 and j['tag'] in 'CD') or (j['group']==4 and j['tag'] in 'AFH'):
             jobs.append(dict(j,id=j['id']+'-s'+str(seed),seed=seed))
-assert len(jobs)==len({j['id'] for j in jobs})==150
+for t,r,_ in pairs[:2]:
+    for k,kind in zip('ABCD',['loop-guitar','loop-duo','loop-chorus','loop-level']):
+        add(9,t,k,styles[r],ref=r,kind=kind)
+assert len(jobs)==len({j['id'] for j in jobs})==158
 if __name__=='__main__':
     print(json.dumps(jobs,indent=2))

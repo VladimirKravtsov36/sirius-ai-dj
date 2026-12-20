@@ -1934,5 +1934,101 @@
     "kind": "band",
     "mode": "backing",
     "seed": 44
+  },
+  {
+    "id": "9-max-A",
+    "group": 9,
+    "t": "max",
+    "tag": "A",
+    "prompt": "Industrial metal, mechanical four-on-the-floor stomp, cold sequencer, tightly gated distorted low guitars in unison, hammering snare.",
+    "strength": 0.5,
+    "ref": "du",
+    "kind": "loop-guitar",
+    "mode": "backing",
+    "seed": 42
+  },
+  {
+    "id": "9-max-B",
+    "group": 9,
+    "t": "max",
+    "tag": "B",
+    "prompt": "Industrial metal, mechanical four-on-the-floor stomp, cold sequencer, tightly gated distorted low guitars in unison, hammering snare.",
+    "strength": 0.5,
+    "ref": "du",
+    "kind": "loop-duo",
+    "mode": "backing",
+    "seed": 42
+  },
+  {
+    "id": "9-max-C",
+    "group": 9,
+    "t": "max",
+    "tag": "C",
+    "prompt": "Industrial metal, mechanical four-on-the-floor stomp, cold sequencer, tightly gated distorted low guitars in unison, hammering snare.",
+    "strength": 0.5,
+    "ref": "du",
+    "kind": "loop-chorus",
+    "mode": "backing",
+    "seed": 42
+  },
+  {
+    "id": "9-max-D",
+    "group": 9,
+    "t": "max",
+    "tag": "D",
+    "prompt": "Industrial metal, mechanical four-on-the-floor stomp, cold sequencer, tightly gated distorted low guitars in unison, hammering snare.",
+    "strength": 0.5,
+    "ref": "du",
+    "kind": "loop-level",
+    "mode": "backing",
+    "seed": 42
+  },
+  {
+    "id": "9-link-A",
+    "group": 9,
+    "t": "link",
+    "tag": "A",
+    "prompt": "Modern groove metal, syncopated down-tuned staccato riffs, punishing double kick bursts, tribal toms, bleak massive chorus.",
+    "strength": 0.5,
+    "ref": "psy",
+    "kind": "loop-guitar",
+    "mode": "backing",
+    "seed": 42
+  },
+  {
+    "id": "9-link-B",
+    "group": 9,
+    "t": "link",
+    "tag": "B",
+    "prompt": "Modern groove metal, syncopated down-tuned staccato riffs, punishing double kick bursts, tribal toms, bleak massive chorus.",
+    "strength": 0.5,
+    "ref": "psy",
+    "kind": "loop-duo",
+    "mode": "backing",
+    "seed": 42
+  },
+  {
+    "id": "9-link-C",
+    "group": 9,
+    "t": "link",
+    "tag": "C",
+    "prompt": "Modern groove metal, syncopated down-tuned staccato riffs, punishing double kick bursts, tribal toms, bleak massive chorus.",
+    "strength": 0.5,
+    "ref": "psy",
+    "kind": "loop-chorus",
+    "mode": "backing",
+    "seed": 42
+  },
+  {
+    "id": "9-link-D",
+    "group": 9,
+    "t": "link",
+    "tag": "D",
+    "prompt": "Modern groove metal, syncopated down-tuned staccato riffs, punishing double kick bursts, tribal toms, bleak massive chorus.",
+    "strength": 0.5,
+    "ref": "psy",
+    "kind": "loop-level",
+    "mode": "backing",
+    "seed": 42
   }
 ]

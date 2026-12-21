@@ -1089,41 +1089,6 @@ const askDeleteConfirm=(function(){
     });
   };
 })();
-
-chatMenuEl.addEventListener('click',e=>{
-  const btn=e.target.closest('button');if(!btn)return;
-  const id=chatMenuEl.dataset.chatId;closeChatMenu();
-  const act=btn.dataset.action;
-  if(act==='rename')startRename(id);
-  else if(act==='copy'){const c=Store.copyChat(id);if(c)notify('Копия создана: «'+c.title+'»')}
-  else if(act==='delete'){
-    const chat=Store.getChat(id);
-    if(chat)askDeleteConfirm(chat.title).then(ok=>{if(ok){Store.deleteChat(id);notify('Чат удалён')}});
-  }
-});
-document.addEventListener('pointerdown',e=>{if(chatMenuEl.classList.contains('open')&&!e.target.closest('#chatMenu,.chat-menu-btn'))closeChatMenu()});
-window.addEventListener('resize',closeChatMenu);
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeChatMenu();const inp=chatListEl.querySelector('.chat-rename');if(inp){inp.value='';inp.blur()}}});
-
-function startRename(id){
-  const row=chatListEl.querySelector('.chat-item[data-id="'+id+'"]'),chat=Store.getChat(id);if(!row||!chat)return;
-  editingChatId=id;
-  const input=document.createElement('input');input.className='chat-rename';input.value=chat.title;input.maxLength=60;input.setAttribute('aria-label','Название чата');
-  row.querySelector('.chat-title').replaceWith(input);input.focus();input.select();
-  const done=(apply)=>{if(editingChatId!==id)return;editingChatId=null;if(apply)Store.renameChat(id,input.value);renderChatList()};
-  input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();done(true)}else if(e.key==='Escape'){e.preventDefault();done(false)}});
-  input.addEventListener('blur',()=>done(true));
-}
-
-/* ---------------- Реакция интерфейса на изменения данных ---------------- */
-Store.onChange((state,event)=>{
-  if(event==='mixSaved'){syncSaveButton();return}
-  if(event==='mix')return;                       // плеер обновляется явно в askDJ
-  const active=Store.getActiveChatId(),switched=active!==shownChatId;
-  if(switched||(event==='message'&&lastMessageChatId===active))renderMessages();
-  if(switched)refreshStatus();
-  renderChatList();
-});
 const Help=(function(){
   const ov=document.getElementById('helpOverlay');
   if(!ov)return{open(){},close(){}};                       // страховка, если разметка не установлена

@@ -751,7 +751,7 @@ async function sendTurn(text){
   if(!activeChatId){try{await createChat()}catch(e){notify('Не удалось создать чат: '+e.message);if(file)Attach.set(file);return}}
   const chatId=activeChatId;
   if(file){
-    const ok=await uploadFileData(file,'source');
+    const ok=await uploadFileData(file,'source',!text);
     if(!ok){if(text)$('#prompt').value=text;return}
     if(!text)return;
   }
@@ -778,7 +778,7 @@ async function sendTurn(text){
 }
 function sendPrompt(text){return sendTurn(text)}
 
-async function uploadFileData(file,role){
+async function uploadFileData(file,role,reply){
   if(!file)return false;
   if(pending[activeChatId]){notify('Дождитесь ответа диджея.');return false}
   if(!activeChatId){try{await createChat()}catch(e){notify('Не удалось создать чат: '+e.message);return false}}
@@ -795,6 +795,7 @@ async function uploadFileData(file,role){
     const res=await api('/audio',{method:'POST',body:form});
     rememberQueue(chatId,res);
     row.text='';row.audioCard={audio_id:res.audio_id,title:res.title,duration_ms:res.duration_ms};
+    if(reply)items.push({role:'bot',text:'Принял! Теперь работаю с «'+res.title+'». 🎧 Напиши, что с ней сделать, или найди другую песню.'});
     if(chatId===activeChatId){
       renderMessages();
       playerChatId=chatId;

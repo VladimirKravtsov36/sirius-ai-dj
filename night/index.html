@@ -3,6 +3,7 @@
 <title>Sirius • Ночное прослушивание</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#111416;color:#f7f8f2;font:15px system-ui}main{max-width:1020px;margin:auto;padding:20px}header,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;font-size:12px;letter-spacing:2px;color:#bfee77}section{position:sticky;top:0;background:#111416;padding:10px 0 16px;z-index:1;border-bottom:1px solid #394044}h1{font-size:clamp(20px,4vw,36px);margin:8px 0 15px;letter-spacing:-.04em}button,select,a{border:1px solid #41464a;border-radius:10px;background:#1e2427;padding:10px 14px;color:inherit;font:inherit;cursor:pointer;text-decoration:none;max-width:100%}button:hover,a:hover{border-color:#bfee77}button.active{background:#c6fa83;color:#121710;border-color:#c6fa83}small,p{color:#a6b0b6;line-height:1.55}p{margin:8px 0}audio{display:block;width:100%;margin:12px 0;height:40px}article{display:flex;gap:9px;align-items:center;padding:11px 0;border-bottom:1px solid #2c3336}article button:first-child{flex:1;text-align:left}article small{display:block}button.active small{color:#415533}#note{font-size:13px;overflow:auto;max-height:62px}#msg{color:#ffb88e}#count{letter-spacing:0}input{accent-color:#c6fa83}#blind{color:#bfee77}footer{margin-top:22px} @media(max-width:600px){main{padding:10px}button,select,a{font-size:13px;padding:8px}article{gap:4px}section{position:static}}
+dialog{background:#161b1e;color:inherit;width:min(760px,94vw);max-height:88vh;border:1px solid #495154;border-radius:16px;padding:0 22px 18px;overflow-wrap:anywhere;line-height:1.45}dialog::backdrop{background:#000a}dialog .heading{position:sticky;top:0;background:#161b1e;border-bottom:1px solid #41464a;padding:14px 0;justify-content:space-between}h3,summary{font-size:14px;color:#bfee77;margin:18px 0 5px}summary{cursor:pointer}pre{white-space:pre-wrap;background:#101314;padding:14px;border-radius:10px;font-size:13px}#copy{margin:6px 0}article{flex-wrap:wrap}article button:first-child{min-width:40%}
 </style>
 <main><header>SIRIUS / AI DJ <span id="count"></span></header>
 <section><h1>Ночное прослушивание</h1>
@@ -11,7 +12,68 @@
 <div id="controls" class="row"></div><p id="note"></p><div id="msg"></div></section>
 <p id="info"></p><div id="list"></div>
 <footer><small>Нажми на вариант, чтобы переключиться с той же секунды. Избранное хранится в этом браузере. В слепом режиме номер варианта скрыт до повторного нажатия. ↓ скачивает MP3.</small></footer>
-</main><script src="results.js"></script><script>
+</main><dialog id="recipe" aria-labelledby="recipeTitle">
+<div class="row heading"><b id="recipeTitle"></b><button onclick="$('recipe').close()">Закрыть ×</button></div>
+<div id="facts"></div>
+<h3 id="callTitle"></h3>
+<button id="copy">Копировать Python</button>
+<pre id="python"></pre>
+<details><summary>Инициализация модели</summary><pre id="init"></pre></details>
+<p>Аргументы восстановлены по коду и плану. Для запуска нужны подготовленные WAV и окружение сервера. Временные файлы перезаписывались.</p>
+</dialog>
+<script id="recipes">
+function recipeFor(r){
+ const {t,mode:m,kind:k,ref:f}=r, local=!!r.window, full=['joint','replace'].includes(m)
+ const work='/workspace/ai-dj/night/work/', tmp='/dev/shm/dj-night'
+ const reuse=m==='replace'?'1-'+t+'-A':m==='blend'?'1-'+t+'-B':null
+ const stem=['backing','blend'].includes(m)?'no_vocals':m
+ const source=r.parent?r.parent+'.wav':full?t+'.wav':(stem==='no_vocals'?'htdemucs':'htdemucs_6s')+'/'+t+'/'+stem+'.wav'
+ const ref=!f?null:k==='full'?f+'.wav':k==='instrumental'?'htdemucs/'+f+'/no_vocals.wav':'ref-'+f+'-'+k+'.wav'
+ let prep='Без аудиореференса', clip='', start=0,end=-1
+ if(f){
+   const cuts={du:[19,47,85],psy:[12,52,80],max:[25,60,95],link:[15,45,65]}[f]
+   if(k==='full')prep='Полный трек'
+   else if(k==='instrumental')prep='Весь минус htdemucs'
+   else if(k.startsWith('hook'))prep=(k==='hook'?'Весь микс':'Минус')+' · '+(f==='du'?'85–115':'80–110')+' с'
+   else if(k.startsWith('loop-')){
+     const chorus=k==='loop-chorus',du=f==='du'
+     prep='loops.loop() · '+(chorus?'минус припева':k==='loop-duo'?'гитара + ударные':'гитара')+
+       ' с '+(chorus?(du?94:65):(du?20:25))+' с · период '+(du?7.68:7.10)+' с · стык 12 мс'+
+       (k==='loop-level'?' · выравнивание по окну 250 мс, усиление ×0.5–2':'')+' · повтор до 30 с · RMS 0.06'
+   }else prep=({montage:'Минус',band:'Гитара + ударные + бас',guitar:'Гитара',drums:'Ударные',bass:'Бас'})[k]+' · '+cuts.map(a=>a+'–'+(a+10)).join(', ')+' с'
+ }
+ if(local){
+   const [a,b]=r.window, left=Math.max(0,a-r.pad)
+   start=a-left;end=b-left
+   clip='Вырезали '+left+'–'+(b+r.pad)+' с. Правка '+a+'–'+b+' с трека = '+start+'–'+end+' с внутри window.wav.'
+ }
+ const params={task_type:local?'repaint':'cover',
+  instruction:local?'Fill the audio semantic mask based on the given conditions:':'Generate audio semantic tokens based on the given conditions:',
+  src_audio:local?tmp+'/window.wav':work+source,reference_audio:ref?work+ref:null,
+  audio_cover_strength:local?1:r.strength,caption:r.prompt+(full?' Preserve the vocal melody, phrasing and original lyrics.':' Instrumental only, no voices. Preserve timing, downbeats and chord changes.'),
+  instrumental:!full,lyrics:'',vocal_language:full?({max:'ru',du:'de'}[t]||'en'):'unknown',
+  duration:-1,bpm:null,chunk_mask_mode:'explicit',repainting_start:start,repainting_end:end,
+  repaint_mode:'balanced',repaint_strength:r.repaint??.5,repaint_latent_crossfade_frames:10,
+  repaint_wav_crossfade_sec:.05,inference_steps:r.steps??8,guidance_scale:1,shift:r.shift??3,
+  infer_method:'ode',seed:r.seed,thinking:false,use_cot_caption:false,use_cot_metas:false,use_cot_language:false}
+ // The initial worker (jobs 1–150) left this at the library default.
+ if(r.group>=7)params.cover_noise_strength=r.noise??0
+ const config={batch_size:1,use_random_seed:false,seeds:[r.seed],audio_format:'wav'}
+ const mix=local?'fit() → match() по RMS исходной дорожки. Разницу нового и старого фрагментов добавили к исходному миксу с переходами 50 мс внутри маски. Лимит пика 0.98 только в окне. PCM вне окна совпал до MP3.':
+ m==='joint'?'fit() по длине → match() по RMS оригинала. Вокал сгенерирован вместе с музыкой.':
+ (m==='replace'?'Повторное разделение A через demucs -n htdemucs --two-stems=vocals. Взяли no_vocals. ':'')+
+ 'fit() по длине → match() по RMS исходного минуса. '+(m==='blend'?'Смешали 75% нового минуса B и 25% исходного, затем повторили match(). ':'')+
+ (r.group===6&&r.tag.startsWith('seq')?'Сохранили новый минус до возврата вокала. ':'')+'Добавили исходный vocals.wav.'
+ const py=v=>v===null?'None':v===true?'True':v===false?'False':JSON.stringify(v)
+ const args=o=>Object.entries(o).map(([k,v])=>'    '+k+'='+py(v)).join(',\n')
+ const invoke='result = generate_music(dit_handler=handler, llm_handler=None, params=params, config=config, save_dir="'+tmp+'")'
+ const code='from acestep.inference import GenerationParams, GenerationConfig, generate_music\n'+
+ 'params = GenerationParams(\n'+args(params)+'\n)\nconfig = GenerationConfig(\n'+args(config)+'\n)\n'+
+ (r.group===7?'from steps import step_trial\nwith step_trial(handler.model, '+r.steps+') as counts:\n    ':'')+invoke
+ return {params,config,reuse,source,prep,clip,mix,code}
+}
+</script>
+<script src="results.js"></script><script>
 const $=id=>document.getElementById(id), player=$('player'),g=$('group'),t=$('track');
 const names={max:'МакSим · Знаешь ли ты',link:'Linkin Park · In the End',du:'Rammstein · Du hast',psy:'Slipknot · Psychosocial',wait:'Slipknot · Wait and Bleed'};
 const groups={1:'Сохранение оригинала',2:'Сила изменения',3:'Роль референса',4:'Подготовка референса',5:'Правка фрагмента',6:'Диалог',9:'Зацикленные референсы',7:'Шаги × cover strength',10:'Текст × образец',11:'Инструменты',12:'Расписание шагов',13:'Старт из исходника',14:'Сила локальной правки'};
@@ -30,7 +92,7 @@ function listen(id,key,seek){
 }
 player.onerror=()=>{$('msg').textContent='Файл ещё не доступен. Дождись синхронизации или открой серверный плеер.'};
 function describe(r){
- if(r.group===14)return methods[r.mode]+' · repaint '+r.repaint;
+ if(r.group===14)return (r.mode==='backing'?'Минус':methods[r.mode])+' · repaint '+r.repaint;
  if(r.group===10&&g.value!=10&&!only)return 'Контроль · монтаж · shift 3 · noise 0';
  if(r.group===10)return ({neutral:'Нейтрально',genre:'Жанр',detail:'Подробно',conflict:'Другой стиль'})[r.variant.split('-')[0]]+' · '+(r.ref?names[r.ref]:'без образца');
  if(r.group===11)return kinds[r.kind]||'Бас';
@@ -40,7 +102,47 @@ function describe(r){
  if(r.group===3)return ('ABF'.includes(r.tag)?'Краткий':'Подробный')+' промпт · '+(r.ref?names[r.ref]:'без референса');
  if(r.group===4||r.group===9)return kinds[r.kind]+' · '+names[r.ref];
  if(r.group===6)return (r.parent?'Из предыдущей версии':'От оригинала')+' · шаг '+r.tag.slice(-1);
- return methods[r.mode]+(r.window?' · ±'+r.pad+' с':' · '+r.strength)
+ return (r.window&&r.mode==='backing'?'Минус':methods[r.mode])+(r.window?' · ±'+r.pad+' с':' · '+r.strength)
+}
+function showRecipe(r){
+ const x=recipeFor(r),p=x.params, box=$('facts')
+ $('recipeTitle').textContent=r.id+' · '+names[r.t]
+ box.replaceChildren()
+ function fact(label,value){
+   let h=document.createElement('h3'),v=document.createElement('div')
+   h.textContent=label;v.textContent=value;box.append(h,v)
+ }
+ fact('Преобразование',x.reuse?'Взяли '+x.reuse+'.wav до сведения. Повторного вызова ACE-Step нет.':(r.window?'Repaint · локальная правка':'Cover · весь трек')+' · '+(r.window&&r.mode==='backing'?'Минус':methods[r.mode]))
+ fact('Вход модели'+(x.reuse?' для '+x.reuse:''),x.source+(r.parent?' · минус предыдущего шага':''))
+ if(x.clip)fact('Время правки',x.clip)
+ fact('Референс · refpath()',r.ref?names[r.ref]+' · '+x.prep:x.prep)
+ fact('Настройки',[
+   'seed '+r.seed,'inference_steps '+p.inference_steps,'shift '+p.shift,
+   'audio_cover_strength '+p.audio_cover_strength,
+   ...(r.window?['repaint_mode balanced','repaint_strength '+p.repaint_strength]:['cover_noise_strength '+(p.cover_noise_strength??'0 по умолчанию')])
+ ].join('   ·   '))
+ if(r.group===7)fact('Проверка шагов','step_trial() → model.generate_audio(infer_steps='+r.steps+'). Вызовов декодера — '+r.actual_steps+'.')
+ if(r.group===13)fact('Особенность Turbo','Модель начинает с ближайшей точки расписания. Из 8 заданных шагов выполняется только оставшаяся часть.')
+ fact('Полный caption',p.caption)
+ fact('Сведение · worker.run()',x.mix+' '+(r.window?'':'Пик ограничен до 0.98. ')+'wav() → FFmpeg · MP3 192 кбит/с.')
+ $('callTitle').textContent=x.reuse?'Вызов для '+x.reuse+' до повторного использования':'Вызов ACE-Step 1.5 Turbo'
+ $('python').textContent=x.code
+ $('init').textContent=`from acestep.handler import AceStepHandler
+handler = AceStepHandler()
+msg, ok = handler.initialize_service(
+    project_root="/workspace/ai-dj/ACE-Step-1.5",
+    config_path="acestep-v15-turbo", device="cuda",
+    use_flash_attention=False, compile_model=False,
+    offload_to_cpu=True, offload_dit_to_cpu=False,
+    quantization=None, prefer_source="huggingface")
+if not ok:
+    raise RuntimeError(msg)`
+ $('copy').textContent='Копировать Python'
+ $('copy').onclick=async()=>{
+   try{await navigator.clipboard.writeText(x.code);$('copy').textContent='Скопировано'}
+   catch{window.getSelection().selectAllChildren($('python'));$('copy').textContent='Нажми ⌘C или Ctrl+C'}
+ }
+ $('recipe').showModal();$('recipe').scrollTop=0
 }
 function render(){
  let all=window.results||[],ok=all.filter(r=>r.ok),batch=ok.filter(r=>r.group==g.value);
@@ -64,8 +166,9 @@ function render(){
  let c=$('controls');c.replaceChildren();let r=ok.find(x=>x.id===active);
  let key=only&&r?r.t:t.value;
  if(key)button(c,'Оригинал',()=>listen(key,key),active===key);
- if(!hide&&r?.ref)button(c,'Референс · '+names[r.ref],()=>listen(r.ref,'ref'+r.ref));
+ if(!hide&&r?.ref)button(c,'Исходный трек референса · '+names[r.ref],()=>listen(r.ref,'ref'+r.ref));
  if(rows[0]?.window)button(c,'К правке',()=>listen(rows[0].id,rows[0].t,rows[0].window[0]-2));
+ if(!hide&&r)button(c,'Параметры · '+r.id,()=>showRecipe(r));
  button(c,'Обновить',refresh);
  $('note').textContent=hide?'Сравни звучание с оригиналом и отметь понравившиеся версии.':r?names[r.t]+' · '+r.id+' · '+r.prompt+(r.window?' · '+r.window.join('–')+' с':''):names[active]||'Выбери вариант ниже';
  $('info').textContent=rows.length?rows.length+' вариантов'+(only?' в избранном':''):'Пока нет готовых вариантов в этом разделе.';
@@ -73,6 +176,7 @@ function render(){
  rows.forEach((v,i)=>{let a=document.createElement('article');list.append(a);
  let b=button(a,hide?'Вариант '+(i+1):(only?names[v.t]+' · ':'')+v.tag+'   /   '+describe(v),()=>listen(v.id,v.t, v.window&&now!==v.t?v.window[0]-2:undefined),active===v.id);
  if(!hide){let sub=document.createElement('small');sub.textContent='seed '+v.seed+' · '+v.wall+' с · '+v.peakGB+' ГБ';b.append(sub)}
+ if(!hide)button(a,'Параметры',()=>showRecipe(v));
  button(a,stars.has(v.id)?'★':'☆',()=>{stars.has(v.id)?stars.delete(v.id):stars.add(v.id);try{localStorage.djStars=JSON.stringify([...stars])}catch{}render()});
  if(!hide){let down=document.createElement('a');down.href=v.id+'.mp3';down.download=v.id+'.mp3';down.textContent='↓';a.append(down)}
  })

@@ -1,0 +1,4 @@
+/.local/
+/.venv/
+/debug.log
+__pycache__/

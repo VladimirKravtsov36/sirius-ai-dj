@@ -47866,6 +47866,10 @@
     "rms": 0.17334,
     "quietSeconds": 0,
     "pcm": false,
+    "clap": 0.21741,
+    "source": 0.95697,
+    "reference": 0.87592,
+    "pulse": 0.76579,
     "sha256": "7df9b562be338adeeef87e2f687cb5fc22cac17bfabb732008971f7d9445179d"
   },
   {
@@ -47891,6 +47895,10 @@
     "rms": 0.1505,
     "quietSeconds": 0,
     "pcm": false,
+    "clap": 0.20441,
+    "source": 0.97006,
+    "reference": 0.88561,
+    "pulse": 0.86003,
     "sha256": "4109163c91437087f780a24b9519dcc5376bf92693f5530e3d05353d893c77b6"
   }
 ]

@@ -136,7 +136,12 @@ COVER_INSTRUCTIONS = """
 reference_audio. Для каждой неизвестной песни отдельно вызови search_music, для известных
 бери полные ID из tracks. Неясно, какую песню переделать или какую использовать как образец —
 задай вопрос с clarification=true и дождись ответа. Для двух выбранных записей вызови один
-cover с обоими ID. Опиши звучание B в prompt, сохрани слова и язык только A."""
+cover с обоими ID. Опиши звучание B в prompt, сохрани слова и язык только A.
+При обмене ролями поменяй записи местами и заново опиши стиль нового образца на английском.
+«Без референса» снимает второй аудиовход, сохраняет исходник и словесное описание звучания.
+При замене образца оставь исходник и найди только недостающую запись. Если пары или названия
+не хватает, сначала уточни. role_change содержит итоговые роли и силу для cover. Для swap
+и remove сразу вызови cover без поиска. Для replace возьми новый образец из ответа."""
 
 
 class CoverRequest(Exception):
@@ -152,6 +157,38 @@ def describe(track):
     if ms := track.get("duration_ms"):
         parts.append(f"{ms // 60000}:{ms // 1000 % 60:02}")
     return " · ".join(filter(None, parts))
+
+
+def role_change(chat, history):
+    """Resolve explicit shorthand against the playing version before asking for a prompt."""
+    current = chat["events"][-1]
+    command = current["text"].lower().strip(" .!?")
+    playing = current.get("player_version")
+    base = next((v for v in history if v["version"] == playing), history[-1] if history else {})
+    src, ref = base.get("src_audio"), base.get("reference_audio")
+    if re.fullmatch(r"(?:(?:а )?теперь )?(?:наоборот|поменяй (?:их |песни |роли |треки )?местами)", command):
+        if not ref:
+            return {"ask": "Для обмена нужны две записи. Уточните, какую песню взять как образец."}
+        return dict(action="swap", src_audio=ref, reference_audio=src, cover_strength=base["cover_strength"])
+    if re.fullmatch(r"(?:(?:а )?теперь )?(?:без (?:референса|образца)|убери (?:референс|образец))", command):
+        if not src:
+            return {"ask": "Какую песню и в каком стиле сделать без референса?"}
+        return dict(action="remove", src_audio=src, reference_audio=None, cover_strength=base["cover_strength"])
+    if re.match(r"(?:(?:а )?теперь )?(?:возьми другой|замени|смени|поменяй) (?:референс|образец)\b", command):
+        if not src:
+            return {"ask": "Какую песню использовать как исходник?"}
+        change = dict(action="replace", src_audio=src, previous_reference=ref, cover_strength=base["cover_strength"])
+        if command.endswith(("референс", "образец")):
+            chat["draft"] = change
+            return {"ask": "Какую запись взять как новый референс? Назовите исполнителя и песню."}
+        return change
+    draft = chat.get("draft")
+    if isinstance(draft, dict) and draft.get("action") == "replace":
+        if re.match(r"(найди|поищи|сделай кавер|отмена)\b", command):
+            chat.pop("draft")
+        else:
+            return draft
+    return {}
 
 
 async def converse(chat, model, catalog, start):
@@ -171,6 +208,11 @@ async def converse(chat, model, catalog, start):
         if not 0 <= index < len(choices):
             return dict(role="assistant", text=f"Введите номер от 1 до {len(choices)} или уточните словами.")
         chosen = choices[index]
+    history = versions(chat)
+    change = role_change(chat, history)
+    if "ask" in change:
+        chat.pop("choices", None)
+        return dict(role="assistant", text=change["ask"])
     found = set()
 
     async def search_music(query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]) -> list[dict]:
@@ -192,11 +234,22 @@ async def converse(chat, model, catalog, start):
                   tools=[search_music, cover], retries=1)
     context = {"events": chat["events"][-16:], "tracks": tracks, "choices": choices,
                "chosen_id": chosen, "selected_id": chat.get("selected_id"), "draft": chat.get("draft")}
-    context["versions"] = versions(chat)
+    context["versions"] = history
+    context["role_change"] = change
     try:
         run = await agent.run(json.dumps(context, ensure_ascii=False), usage_limits=UsageLimits(request_limit=8))
     except CoverRequest as request:
-        return await start(request.args[0])
+        plan = request.args[0]
+        if change:
+            plan["src_audio"] = change["src_audio"]
+            plan["cover_strength"] = change["cover_strength"]
+            if change["action"] == "replace":
+                if not plan["reference_audio"] or plan["reference_audio"] == change["previous_reference"]:
+                    chat["draft"] = change
+                    return dict(role="assistant", text="Какую другую запись взять как образец?")
+            else:
+                plan["reference_audio"] = change["reference_audio"]
+        return await start(plan)
     reply = run.output
     event = dict(role="assistant", text=reply.text)
     allowed = found or set(choices)

@@ -38,6 +38,8 @@ class Ace:
     async def result(self, task_id):
         async with self.client() as client:
             response = await client.post("/query_result", json={"task_id_list": [task_id]})
+            if response.status_code in (408, 429) or response.status_code >= 500:
+                return None
             item = response.raise_for_status().json()["data"][0]
             if item["task_id"] != task_id:
                 raise ValueError("Unexpected task")

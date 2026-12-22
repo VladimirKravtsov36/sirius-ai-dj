@@ -143,7 +143,7 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
         return chat
 
     def public(chat):
-        return {key: value for key, value in chat.items() if key != "jobs"}
+        return {key: value for key, value in chat.items() if key not in {"jobs", "awaiting_lyrics"}}
 
     @app.get("/chats/{cid}")
     async def read(cid: str, sid=Depends(session)):
@@ -157,8 +157,10 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
             raise HTTPException(422, "Введите сообщение")
         if data.chat_id in writing or chat.get("active_job"):
             raise HTTPException(409, busy if chat.get("active_job") else "Дождитесь ответа")
-        if selection_number(text) and data.seen_update is not None and data.seen_update != chat["updated"]:
-            raise HTTPException(409, "Список изменился. Откройте чат заново.")
+        if data.seen_update is not None and data.seen_update != chat["updated"]:
+            if selection_number(text):
+                raise HTTPException(409, "Список изменился. Откройте чат заново.")
+            raise HTTPException(409, "Диалог изменился. Откройте чат заново.")
         writing.add(data.chat_id)
         try:
             if not chat["events"]:
@@ -168,16 +170,23 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
                 message["player_version"] = data.player_version
             chat["events"].append(message)
             try:
-                if model is None:
-                    raise RuntimeError("Missing OpenRouter configuration")
                 async def start(plan):
                     if submitting.locked() or any(c.get("active_job") for c in chats.values()):
                         raise HTTPException(409, busy)
                     async with submitting:
+                        if chat.get("awaiting_lyrics"):
+                            message["kind"] = "lyrics"
+                            store.save_lyrics(plan["src_audio"], text, sid)
+                            chat.pop("awaiting_lyrics")
                         return await start_cover(chat, plan, sid=sid, store=store, catalog=catalog,
                                                  original=original, ace=ace)
 
-                event = await converse(chat, model, catalog, start)
+                if plan := chat.get("awaiting_lyrics"):
+                    event = await start(plan)
+                elif model is not None:
+                    event = await converse(chat, model, catalog, start)
+                else:
+                    event = dict(role="assistant", text="OpenRouter не настроен.")
             except HTTPException as error:
                 if error.status_code == 409:
                     chat["events"].pop()

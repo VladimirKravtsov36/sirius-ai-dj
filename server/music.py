@@ -232,7 +232,8 @@ async def converse(chat, model, catalog, start):
 
     agent = Agent(model, instructions=INSTRUCTIONS + COVER_INSTRUCTIONS, output_type=PromptedOutput(Reply),
                   tools=[search_music, cover], retries=1)
-    context = {"events": chat["events"][-16:], "tracks": tracks, "choices": choices,
+    history = [event for event in chat["events"][-16:] if event.get("kind") != "lyrics"]
+    context = {"events": history, "tracks": tracks, "choices": choices,
                "chosen_id": chosen, "selected_id": chat.get("selected_id"), "draft": chat.get("draft")}
     context["versions"] = history
     context["role_change"] = change

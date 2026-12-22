@@ -12,7 +12,16 @@ from test_ravix_cover import Generator, demo
 
 class Recovery(unittest.TestCase):
     def test_conflict_disconnect_and_return(self):
-        gen = Generator()
+        class InProgress(Generator):
+            ready = False
+
+            def __call__(self, request):
+                # The server polls independently even while the browser is offline.
+                if request.url.path == "/query_result" and not self.ready:
+                    return httpx.Response(200, json={"data": [{"task_id": "task-1", "status": 0}]})
+                return super().__call__(request)
+
+        gen = InProgress()
         with tempfile.TemporaryDirectory() as root, live_browser(demo(root, gen)) as login:
             page = login()
             other = page.context.new_page()
@@ -31,6 +40,7 @@ class Recovery(unittest.TestCase):
                 page.reload(wait_until="domcontentloaded")
                 expect(page.locator("#prompt")).to_be_disabled()
             page.unroute("**/jobs/*")
+            gen.ready = True
             expect(page.locator("#downloadBtn")).to_be_visible(timeout=9000)
             expect(page.locator("#prompt")).to_be_enabled()
             with page.expect_download() as downloaded:

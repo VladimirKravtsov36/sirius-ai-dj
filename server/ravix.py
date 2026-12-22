@@ -132,16 +132,17 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
         return [{"id": c["id"], "title": c["title"]}
                 for c in sorted(items, key=lambda x: x["updated"], reverse=True)]
 
+    def public(chat):
+        # Catalog matches, draft roles and generation recipes stay on the server.
+        return {key: chat[key] for key in ("id", "title", "updated", "events", "active_job") if key in chat}
+
     @app.post("/chats")
     async def create(sid=Depends(session)):
         cid = secrets.token_hex(16)
         chat = dict(id=cid, title="Новый чат", events=[], updated=time.time())
         store.save_chat(sid, cid, chat)
         chats[sid, cid] = chat
-        return chat
-
-    def public(chat):
-        return {key: value for key, value in chat.items() if key not in {"jobs", "awaiting_lyrics"}}
+        return public(chat)
 
     @app.get("/chats/{cid}")
     async def read(cid: str, sid=Depends(session)):
@@ -183,7 +184,7 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
                             store.save_lyrics(plan["src_audio"], text, sid)
                             chat.pop("awaiting_lyrics")
                         return await start_cover(chat, plan, sid=sid, store=store, catalog=catalog,
-                                                 original=original, ace=ace, retry=retry)
+                                                 original=original, ace=ace)
 
                 if retry:
                     event = await start(retry["plan"])

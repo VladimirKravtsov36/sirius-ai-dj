@@ -33,9 +33,8 @@ def revise(messages, info):
         return respond(messages, info)
     first = versions[0]
     prompt = "Metal" if len(versions) == 1 else first["prompt"] + ", softer guitars"
-    strength = 0.8 if len(versions) == 1 else first["cover_strength"]
     return ModelResponse(parts=[ToolCallPart("cover", dict(src_audio=first["src_audio"],
-        reference_audio=first["reference_audio"], prompt=prompt, cover_strength=strength))])
+        reference_audio=first["reference_audio"], prompt=prompt))])
 
 
 class History(unittest.TestCase):
@@ -51,7 +50,7 @@ class History(unittest.TestCase):
                 expect(versions).to_have_value(str(number))
             self.assertEqual(len(generator.releases), 3)
             self.assertEqual(generator.releases[-1]["prompt"], "Uptempo jazz, softer guitars")
-            self.assertEqual(generator.releases[-1]["audio_cover_strength"], 0)
+            self.assertEqual(generator.releases[-1]["audio_cover_strength"], 0.8)
             self.assertEqual(len(set(generator.originals)), 1)
             page.route("https://fonts.**", lambda route: route.abort())
             page.reload(wait_until="domcontentloaded")

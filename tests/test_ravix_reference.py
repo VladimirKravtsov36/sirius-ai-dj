@@ -54,7 +54,7 @@ def choose_roles(messages, info):
                                         for title in ("Знаешь ли ты", "Du Hast")])
         return ModelResponse(parts=[TextPart('{"text":"Какую песню переделать?", "clarification":true}')])
     return ModelResponse(parts=[ToolCallPart("cover", dict(src_audio="1:3", reference_audio="2:4",
-                                                          prompt="Industrial metal", cover_strength=0.3))])
+                                                          prompt="Industrial metal, 128 BPM"))])
 
 
 class ReferenceCover(unittest.TestCase):
@@ -79,7 +79,7 @@ class ReferenceCover(unittest.TestCase):
             payload, = generator.releases
             self.assertEqual(payload["vocal_language"], "ru")
             self.assertEqual(payload["prompt"], "Industrial metal")
-            self.assertEqual(payload["audio_cover_strength"], 0.3)
+            self.assertEqual(payload["audio_cover_strength"], 0.8)
             self.assertGreater(generator.peaks[0], generator.peaks[1])
 
     def test_unknown_reference_does_not_fetch_lyrics_or_submit(self):
@@ -98,6 +98,45 @@ class ReferenceCover(unittest.TestCase):
             self.assertFalse(generator.releases)
             self.assertFalse(catalog.words)
 
+    def test_reference_search_stays_private_even_when_model_suggests_a_player(self):
+        def leaking(messages, info):
+            if len(messages) == 1:
+                return ModelResponse(parts=[ToolCallPart("search_music", {"query":"Du Hast", "for_reference":True})])
+            return ModelResponse(parts=[TextPart('{"text":"Rammstein — Du Hast", "track_id":"2:4", "choice_ids":["2:4"]}')])
+
+        catalog, generator = Pair(), Generator()
+        with tempfile.TemporaryDirectory() as root, TestClient(demo(root, generator, leaking, catalog)) as client:
+            client.post("/login", json={"password":"demo"})
+            cid = client.post("/chats").json()["id"]
+            chat = client.post("/turns", json={"chat_id":cid,"message":"Сделай кавер в стиле industrial"}).json()
+            self.assertEqual(catalog.searches, ["Du Hast"])
+            answer = chat["events"][-1]
+            self.assertNotIn("Du Hast", answer["text"])
+            self.assertNotIn("track", answer)
+            self.assertNotIn("audio_id", answer)
+            self.assertFalse(generator.releases)
+
+    def test_later_text_reply_cannot_reveal_hidden_reference(self):
+        def leaking(messages, info):
+            ctx = json.loads(messages[0].parts[0].content)
+            if ctx["versions"]:
+                return ModelResponse(parts=[TextPart('{"text":"Rammstein — Du Hast (2:4)"}')])
+            if len(messages) == 1:
+                return ModelResponse(parts=[
+                    ToolCallPart("search_music", {"query":"Знаешь ли ты"}),
+                    ToolCallPart("search_music", {"query":"Du Hast", "for_reference":True}),
+                ])
+            return ModelResponse(parts=[ToolCallPart("cover", dict(
+                src_audio="1:3", reference_audio="2:4", prompt="Industrial metal"))])
+
+        with tempfile.TemporaryDirectory() as root, TestClient(demo(root, Generator(), leaking, Pair())) as client:
+            client.post("/login", json={"password":"demo"})
+            cid = client.post("/chats").json()["id"]
+            chat = client.post("/turns", json={"chat_id":cid,"message":"Знаешь ли ты в стиле industrial"}).json()
+            client.get("/jobs/" + chat["active_job"])
+            chat = client.post("/turns", json={"chat_id":cid,"message":"Какой образец?"}).json()
+            self.assertNotRegex(chat["events"][-1]["text"], r"Du Hast|Rammstein|2:4")
+
     def test_numeric_choice_must_be_used_for_cover(self):
         def wrong(messages, info):
             ctx = json.loads(messages[0].parts[-1].content)
@@ -105,7 +144,7 @@ class ReferenceCover(unittest.TestCase):
                 if len(messages) == 1:
                     return choose_roles(messages, info)
                 return ModelResponse(parts=[TextPart('{"text":"Какую песню?", "choice_ids":["1:3","2:4"]}')])
-            return ModelResponse(parts=[ToolCallPart("cover", dict(src_audio="1:3", prompt="Jazz"))])
+            return ModelResponse(parts=[ToolCallPart("cover", dict(src_audio="1:3", prompt="Jazz", reference_audio="3:4"))])
 
         catalog, generator = Pair(), Generator()
         with tempfile.TemporaryDirectory() as root, TestClient(demo(root, generator, wrong, catalog)) as client:
@@ -115,4 +154,4 @@ class ReferenceCover(unittest.TestCase):
             chat = client.post("/turns", json={"chat_id":cid,"message":"2"}).json()
             self.assertFalse(generator.releases)
             self.assertIn("Du Hast", chat["events"][-1]["text"])
-            self.assertEqual(chat["choices"], ["1:3","2:4"])
+            self.assertIn("2. Rammstein", chat["events"][1]["text"])

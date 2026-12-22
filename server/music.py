@@ -111,7 +111,7 @@ def versions(chat):
     # Expose only musical settings. Never include paths, lyrics or provider task IDs.
     return [
         dict(job["plan"], version=job["version"], **{
-            key: job["params"][key] for key in ("seed", "bpm", "vocal_language", "audio_duration")
+            key: job["params"][key] for key in ("vocal_language", "audio_duration")
             if key in job["params"]
         })
         for job in chat.get("jobs", {}).values() if job.get("version") and job["status"] == "done"
@@ -121,29 +121,34 @@ def versions(chat):
 INSTRUCTIONS += """
 versions — рецепты удачных каверов. Для доработки бери явно названный номер версии,
 иначе player_version текущей реплики или последнюю версию. При неизвестном номере уточни выбор.
-Повтори cover с исходным src_audio, reference_audio, cover_strength и полным английским prompt
-этой версии, меняя только то, что попросили. Сохрани темп и инструменты, если их не меняли.
+Повтори cover с исходным src_audio, reference_audio и полным английским prompt
+этой версии, меняя только то, что попросили. Сохрани инструменты, если их не меняли.
 Никогда не используй audio_id, job_id или готовый кавер вместо оригинального track_id.
 """
 
 
 COVER_INSTRUCTIONS = """
-При явной просьбе сделать кавер всей песни с известным стилем и выбранным исходником
-сразу вызови cover один раз. Для поиска или неоднозначного запроса cover не вызывай.
-Составь полный английский prompt со стилем, настроением, инструментами, вокалом.
-Не придумывай BPM. Указывай число только по явной просьбе пользователя или при сохранении
-явно заданного темпа выбранной версии. При просьбе без BPM убери число. Сохрани слова и язык. Силу сходства cover_strength выбери по смыслу
-(смелая версия 0.25, обычная 0.5, близкая к исходнику 0.8). Для описания reference_audio=null.
-В просьбе «A в стиле B», где B — песня, A задаёт исходник src_audio, B — референс
-reference_audio. Для каждой неизвестной песни отдельно вызови search_music, для известных
-бери полные ID из tracks. Неясно, какую песню переделать или какую использовать как образец —
-задай вопрос с clarification=true и дождись ответа. Для двух выбранных записей вызови один
-cover с обоими ID. Опиши звучание B в prompt, сохрани слова и язык только A.
-При обмене ролями поменяй записи местами и заново опиши стиль нового образца на английском.
-«Без референса» снимает второй аудиовход, сохраняет исходник и словесное описание звучания.
-При замене образца оставь исходник и найди только недостающую запись. Если пары или названия
-не хватает, сначала уточни. role_change содержит итоговые роли и силу для cover. Для swap
-и remove сразу вызови cover без поиска. Для replace возьми новый образец из ответа."""
+Для кавера всей песни нужны две разные записи. Исходник A задаёт мелодию, текст и язык.
+Если неясно, что переделать или какая из двух песен исходник, сначала уточни только исходник.
+Ищи A через search_music, если его нет в tracks. Для выбора A применяй обычные правила поиска.
+
+Выбери образец B для КАЖДОГО кавера. Если пользователь назвал конкретную песню в качестве
+образца, приоритет строго у неё. Иначе сам выбери характерную известную запись под жанр,
+эпоху, настроение или исполнителя. При смене стиля подбери новый образец. Для уточнения
+деталей уже сделанной версии сохрани её пару и reference_candidates.
+Для поиска B вызывай search_music с for_reference=true и конкретными исполнителем и названием.
+Если запись не нашлась, ищи следующую подходящую. На случай недоступности аудио найди
+ещё один подходящий релиз или трек в том же стиле. Передай его полный ID в reference_candidates.
+Никогда не называй образцы и кандидатов в ответе, не добавляй их в track_id или choice_ids.
+Не проси подтвердить или выбрать образец. Это внутреннее решение.
+
+Вызови cover один раз с полными ID src_audio=A и reference_audio=B из поиска или истории.
+Составь полный английский prompt со стилем, настроением, инструментами и вокалом.
+Не указывай BPM, не проси имитировать голос или сохранять тембр. Сохрани слова и язык A.
+При role_change.action=swap поменяй записи местами без поиска и опиши новый стиль.
+При replace сохрани исходник и найди новый образец. «Без референса» означает сброс
+прежнего выбора и автоматический подбор другого образца по описанию звучания.
+Для простого поиска и уточнения исходника не вызывай cover."""
 
 
 class CoverRequest(Exception):
@@ -171,19 +176,12 @@ def role_change(chat, history):
     if re.fullmatch(r"(?:(?:а )?теперь )?(?:наоборот|поменяй (?:их |песни |роли |треки )?местами)", command):
         if not ref:
             return {"ask": "Для обмена нужны две записи. Уточните, какую песню взять как образец."}
-        return dict(action="swap", src_audio=ref, reference_audio=src, cover_strength=base["cover_strength"])
-    if re.fullmatch(r"(?:(?:а )?теперь )?(?:без (?:референса|образца)|убери (?:референс|образец))", command):
-        if not src:
-            return {"ask": "Какую песню и в каком стиле сделать без референса?"}
-        return dict(action="remove", src_audio=src, reference_audio=None, cover_strength=base["cover_strength"])
-    if re.match(r"(?:(?:а )?теперь )?(?:возьми другой|замени|смени|поменяй) (?:референс|образец)\b", command):
+        return dict(action="swap", src_audio=ref, reference_audio=src)
+    if re.match(r"(?:(?:а )?теперь )?(?:без|убери|возьми другой|замени|смени|поменяй) "
+                r"(?:референса?|образца|образец)\b", command):
         if not src:
             return {"ask": "Какую песню использовать как исходник?"}
-        change = dict(action="replace", src_audio=src, previous_reference=ref, cover_strength=base["cover_strength"])
-        if command.endswith(("референс", "образец")):
-            chat["draft"] = change
-            return {"ask": "Какую запись взять как новый референс? Назовите исполнителя и песню."}
-        return change
+        return dict(action="replace", src_audio=src, previous_reference=ref)
     draft = chat.get("draft")
     if isinstance(draft, dict) and draft.get("action") == "replace":
         if re.match(r"(найди|поищи|сделай кавер|отмена)\b", command):
@@ -193,28 +191,14 @@ def role_change(chat, history):
     return {}
 
 
-_TEMPO = re.compile(r"\b([1-9]\d{1,2})\s*(?:bpm|бпм|уд(?:аров|ара|ар)?[./ ]+(?:в )?мин(?:уту)?)\b", re.I)
+_TEMPO = re.compile(
+    r"\b(?:(?:bpm|бпм)\s*[:=]?\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*[- ]?\s*"
+    r"(?:bpm|бпм|beats per minute|уд(?:аров|ара|ар)?[./ ]+(?:в )?мин(?:уту)?))\b", re.I)
 
 
-def apply_tempo(plan, current, draft, history):
-    # The model can invent a number even when instructed to leave tempo open.
-    prompt = plan["prompt"]
-    requested = _TEMPO.search(current)
-    if not requested and isinstance(draft, str):
-        requested = _TEMPO.search(draft)
-    suggested = _TEMPO.search(prompt)
-    if re.search(r"без (?:bpm|бпм|темпа)|no bpm|without bpm", current, re.I):
-        requested = None
-    elif not requested and suggested and any(
-        v["src_audio"] == plan["src_audio"] and v.get("bpm") == int(suggested[1])
-        for v in history
-    ):
-        requested = suggested
-    if suggested:
-        prompt = re.sub(r"\s*,\s*,", ",", _TEMPO.sub("", prompt)).strip(" ,")
-    if requested:
-        prompt = f"{prompt}, {requested[1]} BPM"
-    plan["prompt"] = prompt
+def without_tempo(prompt: str) -> str:
+    """Strip invented tempo and tempo inherited from pre-preset versions."""
+    return re.sub(r"\s*,\s*,", ",", _TEMPO.sub("", prompt)).strip(" ,")
 
 
 async def converse(chat, model, catalog, start):
@@ -240,26 +224,38 @@ async def converse(chat, model, catalog, start):
         chat.pop("choices", None)
         return dict(role="assistant", text=change["ask"])
     found = set()
+    # Reference searches are internal to this turn. Retain only the requested
+    # candidates for the backend and omit their catalogue entries on later turns.
+    private_matches = {}
+    hidden = set(chat.get("private_references", ()))
+    hidden.difference_update(chat.get("audio", {}).values())
 
-    async def search_music(query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]) -> list[dict]:
-        """Найти до пяти записей в Яндекс Музыке по исполнителю и названию."""
+    async def search_music(query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)],
+                           for_reference: bool = False) -> list[dict]:
+        """Поиск по исполнителю и названию. Для образцов всегда указывай for_reference=true."""
         matches = (await asyncio.to_thread(catalog_call, catalog.search, query))[:5]
         for track in matches:
-            tracks[track["track_id"]] = track
-            found.add(track["track_id"])
+            tid = track["track_id"]
+            if for_reference:
+                private_matches[tid] = track
+            else:
+                tracks[tid] = track
+                found.add(tid)
+                hidden.discard(tid)
         return matches
 
     async def cover(src_audio: str, prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)],
-                    reference_audio: str | None = None,
-                    cover_strength: Annotated[float, Field(ge=0, le=1)] = 0.5):
-        """Создать кавер по полному ID записи из этого чата и описанию звучания на английском."""
+                    reference_audio: str,
+                    reference_candidates: Annotated[list[str], Field(max_length=3)] | None = None):
+        """Кавер по полным ID исходника, образца и запасных записей в порядке предпочтения."""
         raise CoverRequest(dict(src_audio=src_audio, prompt=prompt, reference_audio=reference_audio,
-                                cover_strength=cover_strength))
+                                reference_candidates=reference_candidates or []))
 
     agent = Agent(model, instructions=INSTRUCTIONS + COVER_INSTRUCTIONS, output_type=PromptedOutput(Reply),
                   tools=[search_music, cover], retries=1)
     events = [event for event in chat["events"][-16:] if event.get("kind") != "lyrics"]
-    context = {"events": events, "tracks": tracks, "choices": choices,
+    visible = {tid: track for tid, track in tracks.items() if tid not in hidden}
+    context = {"events": events, "tracks": visible, "choices": choices,
                "chosen_id": chosen, "selected_id": chat.get("selected_id"), "draft": chat.get("draft")}
     context["versions"] = history
     context["role_change"] = change
@@ -269,26 +265,48 @@ async def converse(chat, model, catalog, start):
         plan = request.args[0]
         if change:
             plan["src_audio"] = change["src_audio"]
-            plan["cover_strength"] = change["cover_strength"]
             if change["action"] == "replace":
                 if not plan["reference_audio"] or plan["reference_audio"] == change["previous_reference"]:
                     chat["draft"] = change
-                    return dict(role="assistant", text="Какую другую запись взять как образец?")
+                    return dict(role="assistant", text="Уточните желаемое звучание.")
             else:
                 plan["reference_audio"] = change["reference_audio"]
         roles = (plan["src_audio"], plan["reference_audio"])
+        exclude = {*roles, change.get("previous_reference")}
+        plan["reference_candidates"] = [
+            tid for tid in dict.fromkeys(plan["reference_candidates"])
+            if tid not in exclude and (tid in tracks or tid in private_matches)
+        ]
         if change.get("action") == "replace":
             roles = (plan["reference_audio"],)
         if chosen and chosen not in roles:
             return dict(role="assistant", text=f"Вы выбрали {describe(tracks[chosen])}. "
                                                "Уточните, какую роль играет эта запись.")
-        apply_tempo(plan, current, chat.get("draft"), history)
+        if plan["src_audio"] in hidden and change.get("action") != "swap":
+            return dict(role="assistant", text="Уточните исходную песню.")
+        plan["prompt"] = without_tempo(plan["prompt"])
+        if not plan["prompt"]:
+            return dict(role="assistant", text="Какое звучание вы хотите получить?")
+        for tid in (plan["reference_audio"], *plan["reference_candidates"]):
+            if tid in private_matches:
+                tracks[tid] = private_matches[tid]
+            if tid in tracks and tid != plan["src_audio"]:
+                hidden.add(tid)
+        chat["private_references"] = sorted(hidden)
         return await start(plan)
     except CatalogError:
         raise
     except Exception:
         return dict(role="assistant", text="OpenRouter недоступен. Попробуйте позже.")
     reply = run.output
+    mentions_hidden = any(
+        re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", reply.text, re.I)
+        for tid in hidden for name in (tid, tracks[tid]["title"], *tracks[tid]["artists"])
+        if name
+    )
+    if private_matches or mentions_hidden or reply.track_id in hidden or hidden.intersection(reply.choice_ids):
+        reply = Reply(text="Уточните исходную песню и желаемое звучание.", clarification=True,
+                      choice_ids=[tid for tid in reply.choice_ids if tid not in hidden and tid not in private_matches])
     event = dict(role="assistant", text=reply.text)
     allowed = found or set(choices)
     options = list(dict.fromkeys(tid for tid in reply.choice_ids if tid in allowed))

@@ -20,6 +20,8 @@ class Songs(Pair):
         match, = super().search(query)
         if query == "Кино":
             match.update(track_id="3:6", title="Звезда", artists=["Кино"])
+        elif query == "ABBA":
+            match.update(track_id="4:7", title="Dancing Queen", artists=["ABBA"])
         return [match]
 
 
@@ -42,11 +44,13 @@ def model(messages, info):
         return choose_roles(messages, info)
     change = ctx.get("role_change", {})
     if change.get("action") == "replace" and len(messages) == 1:
-        return ModelResponse(parts=[ToolCallPart("search_music", {"query":"Кино"})])
+        query = "ABBA" if len(ctx["versions"]) == 2 else "Кино"
+        return ModelResponse(parts=[ToolCallPart("search_music", {"query":query, "for_reference":True})])
     prompt = {"swap":"Russian pop ballad", "replace":"Post-punk"}.get(change.get("action"), "Acoustic pop")
+    replacement = "4:7" if len(ctx["versions"]) == 2 else "3:6"
     # Stale roles from an earlier turn must not override explicit directions.
     return ModelResponse(parts=[ToolCallPart("cover", dict(src_audio="1:3", prompt=prompt,
-        reference_audio="3:6" if len(messages) > 1 else "2:4"))])
+        reference_audio=replacement if len(messages) > 1 else "2:4"))])
 
 
 class Controls(unittest.TestCase):
@@ -70,16 +74,14 @@ class Controls(unittest.TestCase):
             self.assertEqual(generator.releases[1]["prompt"], "Russian pop ballad")
             send(page, "Без референса")
             expect(messages).to_contain_text("Версия 3", timeout=10000)
-            self.assertNotIn("reference_audio_path", generator.releases[2])
-            self.assertEqual(generator.inputs[2], [generator.inputs[1][0]])
-            send(page, "Возьми другой референс")
-            expect(messages).to_contain_text("Какую запись взять")
-            self.assertEqual(len(generator.releases), 3)
+            self.assertIn("reference_audio_path", generator.releases[2])
+            self.assertEqual(generator.inputs[2][0], generator.inputs[1][0])
+            expect(messages).not_to_contain_text("Dancing Queen")
             page.reload(wait_until="domcontentloaded")
-            send(page, "Кино")
+            send(page, "Замени образец на Кино — Звезда")
             expect(messages).to_contain_text("Версия 4", timeout=10000)
             self.assertEqual(generator.releases[3]["vocal_language"], "de")
             self.assertEqual(generator.inputs[3][0], generator.inputs[1][0])
             self.assertIn("reference_audio_path", generator.releases[3])
-            self.assertCountEqual(catalog.searches, ["Знаешь ли ты", "Du Hast", "Кино"])
+            self.assertCountEqual(catalog.searches, ["Знаешь ли ты", "Du Hast", "ABBA", "Кино"])
             expect(page.get_by_label("Версия трека").locator("option")).to_have_count(6)

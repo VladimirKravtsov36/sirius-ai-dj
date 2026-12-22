@@ -11,7 +11,7 @@ import httpx
 from langdetect import DetectorFactory, LangDetectException, detect
 
 from agent.acestep import clean_lyrics, normalize_language, validate_cover_audio
-from server.music import catalog_call
+from server.music import catalog_call, original_id
 
 DetectorFactory.seed = 0
 
@@ -131,10 +131,13 @@ async def poll(chat, job, sid, store, ace):
         store.save_generation(job)
     else:
         audio_id = secrets.token_hex(16)
-        job.update(status="done", result_audio_id=audio_id)
+        number = 1 + sum(item["status"] == "done" for item in chat["jobs"].values())
+        job.update(status="done", result_audio_id=audio_id, version=number)
         await asyncio.to_thread(store.save_generation, job, data)
         track = chat["tracks"][job["plan"]["src_audio"]]
-        event = dict(role="assistant", text="Кавер готов", track=track, job_id=jid, audio_id=audio_id)
+        event = dict(role="assistant", text=f"Кавер готов · Версия {number}", track=track,
+                     job_id=jid, audio_id=audio_id, version=number,
+                     original_audio_id=original_id(chat, track["track_id"]))
     chat.pop("active_job", None)
     for entry in chat["events"]:
         if entry.get("job_id") == jid:

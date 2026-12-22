@@ -23,6 +23,7 @@ class Login(BaseModel):
 
 class Turn(BaseModel):
     chat_id: str
+    player_version: int | None = Field(default=None, ge=1)
     seen_update: float | None = None
     message: str = Field(min_length=1, max_length=32000)
 
@@ -120,7 +121,10 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
         try:
             if not chat["events"]:
                 chat["title"] = text[:60]
-            chat["events"].append(dict(role="user", text=text))
+            message = dict(role="user", text=text)
+            if data.player_version and any(event.get("version") == data.player_version for event in chat["events"]):
+                message["player_version"] = data.player_version
+            chat["events"].append(message)
             try:
                 if model is None:
                     raise RuntimeError("Missing OpenRouter configuration")

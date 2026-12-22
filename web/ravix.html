@@ -511,6 +511,7 @@ function applyTheme(theme,save){document.documentElement.dataset.theme=theme==='
 <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700;800&family=Golos+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 .sidebar .side-bottom,#themeSwitch{display:flex!important}
+#versions{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--accLine);border-radius:10px;padding:8px;max-width:75%}
 #login{color:white;background:var(--bg);border:1px solid var(--accLine);border-radius:20px;padding:32px}
 #login::backdrop{background:#05060ede;backdrop-filter:blur(16px)}
 #login input,#login button{display:block;width:100%;margin-top:16px;padding:12px;border-radius:12px}
@@ -561,7 +562,7 @@ function applyTheme(theme,save){document.documentElement.dataset.theme=theme==='
 <form class="composer" id="chatForm"><textarea id="prompt" rows="1" disabled required maxlength="32000" placeholder="Найди песню или опиши кавер…" aria-label="Сообщение"></textarea><button class="send" aria-label="Отправить"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg></button></form></section>
 <aside class="side-panel player-mode"><div class="player-empty" id="playerEmpty"><div class="pe-art">♫</div><h3>Плеер пока пуст</h3><p>Попробуйте «Найди Rammstein — Du Hast»</p></div>
       <div class="result-card" id="result">
-        <div class="player-heading"><span class="player-kicker">RAVIX</span><span class="player-live"><i></i> ГОТОВО</span></div>
+        <div class="player-heading"><select id="versions" aria-label="Версия трека"></select><span class="player-live"><i></i> ГОТОВО</span></div>
         <div class="vinyl-stage"><div class="vinyl-disc" id="vinylDisc"><div class="vinyl-label"><b>DJ</b><small>RAVIX</small></div></div><div class="tonearm"></div></div>
         <div class="player-track-info"><h3 id="trackName"></h3><span class="track-source-label"></span><p id="trackDesc"></p></div>
         <div class="seek-area"><input id="seekBar" type="range" min="0" max="154" value="0" aria-label="Перемотка"><div class="seek-times"><span id="currentTime">0:00</span><span id="duration">0:00</span></div></div>

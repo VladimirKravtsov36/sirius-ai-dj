@@ -126,7 +126,7 @@ $('#chatForm').onsubmit = async event => {
   const current = revision;
   input.disabled = $('.send').disabled = true;
   try {
-    const chat = await api('/turns', {chat_id:active.id, message:input.value});
+    const chat = await api('/turns', {chat_id:active.id, seen_update:active.updated, message:input.value});
     chats.find(c => c.id === chat.id).title = chat.title;
     if (current === revision) {
       input.value = '';

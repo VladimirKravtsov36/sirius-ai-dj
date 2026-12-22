@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, SecretStr
 
-from server.music import CatalogError, Yandex, converse, openrouter, prepare_track
+from server.music import selection_number, CatalogError, Yandex, converse, openrouter, prepare_track
 from server.cover_storage import Storage
 
 WEB = Path(__file__).resolve().parents[1] / "web"
@@ -22,6 +22,7 @@ class Login(BaseModel):
 
 class Turn(BaseModel):
     chat_id: str
+    seen_update: float | None = None
     message: str = Field(min_length=1, max_length=32000)
 
 
@@ -108,6 +109,8 @@ def create_app(root: Path, password: str, *, model=None, catalog=None):
             raise HTTPException(422, "Введите сообщение")
         if data.chat_id in writing:
             raise HTTPException(409, "Дождитесь ответа")
+        if selection_number(text) and data.seen_update is not None and data.seen_update != chat["updated"]:
+            raise HTTPException(409, "Список изменился. Откройте чат заново.")
         writing.add(data.chat_id)
         try:
             if not chat["events"]:

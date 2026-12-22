@@ -8,9 +8,10 @@ import wave
 from pathlib import Path
 
 import httpx
+from fastapi import HTTPException
 from langdetect import DetectorFactory, LangDetectException, detect
 
-from agent.acestep import clean_lyrics, normalize_language, validate_cover_audio
+from agent.acestep import CoverAudioError, clean_lyrics, normalize_language, validate_cover_audio
 from server.music import catalog_call, original_id
 
 DetectorFactory.seed = 0
@@ -81,7 +82,13 @@ def parameters(plan, lyrics, source):
                 thinking=False, use_cot_caption=False, use_cot_language=False, use_format=False)
 
 
-async def start_cover(chat, plan, *, sid, store, catalog, original, ace):
+def failure(job, store, message):
+    job["status"] = "failed"
+    store.save_generation(job)
+    return dict(role="assistant", text=message, job_id=job["job_id"], retry=True)
+
+
+async def start_cover(chat, plan, *, sid, store, catalog, original, ace, retry=None):
     tid = plan["src_audio"]
     ref = plan["reference_audio"]
     if ref is not None and (ref not in chat["tracks"] or ref == tid):
@@ -102,7 +109,7 @@ async def start_cover(chat, plan, *, sid, store, catalog, original, ace):
         return dict(role="assistant", text="ACE-Step не настроен.")
     source = await original(chat["tracks"][tid])
     reference = await original(chat["tracks"][ref]) if ref is not None else None
-    params = await asyncio.to_thread(parameters, plan, lyrics, source)
+    params = retry["params"] if retry else await asyncio.to_thread(parameters, plan, lyrics, source)
     if params["audio_duration"] > 480:
         return too_long
     jid = secrets.token_hex(16)
@@ -111,9 +118,21 @@ async def start_cover(chat, plan, *, sid, store, catalog, original, ace):
     store.save_chat(sid, chat["id"], chat)
     try:
         job["task_id"] = await ace.submit(job, source, lyrics, reference)
-    except Exception:
+    except Exception as exc:
+        code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+        if code == 429:
+            ace.cleanup(jid)
+            del chat["jobs"][jid]
+            raise HTTPException(409, "Генератор занят. Попробуйте позже.") from None
+        if code is not None and 400 <= code < 500 and code != 408:
+            ace.cleanup(jid)
+            return failure(job, store, "ACE-Step отклонил запрос на генерацию.")
+        if isinstance(exc, (OSError, httpx.ConnectError, httpx.ConnectTimeout)):
+            ace.cleanup(jid)
+            return failure(job, store, "Не удалось подготовить или отправить файлы в ACE-Step.")
         job["status"] = "unknown"
-        return dict(role="assistant", text="Не удалось подтвердить запуск ACE-Step.")
+        store.save_generation(job)
+        return dict(role="assistant", text="Не удалось подтвердить запуск ACE-Step. Повтора не было.", job_id=jid)
     job["status"] = "running"
     chat["active_job"] = jid
     chat["selected_id"] = tid
@@ -132,12 +151,12 @@ async def poll(chat, job, sid, store, ace):
             return
         await asyncio.to_thread(validate_cover_audio, data, expected_duration_s=job["params"]["audio_duration"],
                                 expected_sample_rate=48000)
+    except CoverAudioError:
+        event = failure(job, store, "Получен повреждённый или неподходящий WAV. Файл не опубликован.")
     except httpx.TransportError:
         return
     except Exception:
-        job["status"] = "failed"
-        event = dict(role="assistant", text="ACE-Step не смог создать кавер.", job_id=jid)
-        store.save_generation(job)
+        event = failure(job, store, "ACE-Step не смог создать кавер.")
     else:
         audio_id = secrets.token_hex(16)
         number = 1 + sum(item["status"] == "done" for item in chat["jobs"].values())

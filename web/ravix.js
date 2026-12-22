@@ -69,6 +69,13 @@ function render(chat) {
     const bubble = document.createElement('div');
     bubble.className = 'bubble';
     bubble.textContent = event.text;
+    if (event.retry && !chat.active_job) {
+      const retry = document.createElement('button');
+      retry.className = 'mix-chip';
+      retry.textContent = 'Повторить';
+      retry.onclick = () => submitTurn(event.job_id);
+      bubble.append(document.createElement('br'), retry);
+    }
     if (event.audio_id) {
       const card = document.createElement("button");
       card.className = "mix-chip";
@@ -140,14 +147,17 @@ input.onkeydown = event => {
 };
 $('#chatForm').onsubmit = async event => {
   event.preventDefault();
-  if (input.disabled || !input.value.trim()) return;
+  submitTurn();
+};
+async function submitTurn(retryId) {
+  if (input.disabled || (!retryId && !input.value.trim())) return;
   const current = revision;
   input.disabled = $('.send').disabled = true;
   try {
-    const chat = await api('/turns', {chat_id:active.id, seen_update:active.updated, player_version:selected?.version, message:input.value});
+    const chat = await api('/turns', {chat_id:active.id, seen_update:active.updated, player_version:selected?.version, message:retryId ? "Повторить" : input.value, retry_job_id:retryId});
     chats.find(c => c.id === chat.id).title = chat.title;
     if (current === revision) {
-      input.value = '';
+      if (!retryId) input.value = '';
       render(chat);
     } else list();
   } catch (error) {

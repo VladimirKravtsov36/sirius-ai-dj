@@ -23,6 +23,7 @@ class Login(BaseModel):
 
 
 class Turn(BaseModel):
+    retry_job_id: str | None = None
     chat_id: str
     player_version: int | None = Field(default=None, ge=1)
     seen_update: float | None = None
@@ -159,6 +160,11 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
             raise HTTPException(409, busy if chat.get("active_job") else "Дождитесь ответа")
         if selection_number(text) and data.seen_update is not None and data.seen_update != chat["updated"]:
             raise HTTPException(409, "Список изменился. Откройте чат заново.")
+        retry = None
+        if data.retry_job_id is not None:
+            retry = chat.get("jobs", {}).get(data.retry_job_id)
+            if not retry or retry["status"] != "failed" or retry.get("retried"):
+                raise HTTPException(409, "Повтор недоступен. Обновите чат.")
         writing.add(data.chat_id)
         try:
             if not chat["events"]:
@@ -168,21 +174,30 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
                 message["player_version"] = data.player_version
             chat["events"].append(message)
             try:
-                if model is None:
+                if not retry and model is None:
                     raise RuntimeError("Missing OpenRouter configuration")
                 async def start(plan):
                     if submitting.locked() or any(c.get("active_job") for c in chats.values()):
                         raise HTTPException(409, busy)
                     async with submitting:
                         return await start_cover(chat, plan, sid=sid, store=store, catalog=catalog,
-                                                 original=original, ace=ace)
+                                                 original=original, ace=ace, retry=retry)
 
-                event = await converse(chat, model, catalog, start)
+                if retry:
+                    event = await start(retry["plan"])
+                    if event.get("job_id"):
+                        retry["retried"] = True
+                        for old in chat["events"]:
+                            if old.get("job_id") == data.retry_job_id:
+                                old.pop("retry", None)
+                else:
+                    event = await converse(chat, model, catalog, start)
             except HTTPException as error:
                 if error.status_code == 409:
                     chat["events"].pop()
                     if not chat["events"]:
                         chat["title"] = "Новый чат"
+                    store.save_chat(sid, data.chat_id, chat)
                     raise
                 event = dict(role="assistant", text=error.detail)
             except CatalogError as exc:

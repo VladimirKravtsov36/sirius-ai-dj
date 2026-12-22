@@ -53,7 +53,19 @@ class History(unittest.TestCase):
             self.assertEqual(generator.releases[-1]["prompt"], "Uptempo jazz, softer guitars")
             self.assertEqual(generator.releases[-1]["audio_cover_strength"], 0)
             self.assertEqual(len(set(generator.originals)), 1)
+            page.route("https://fonts.**", lambda route: route.abort())
             page.reload(wait_until="domcontentloaded")
+            for width, height in ((1280, 720), (390, 844)):
+                page.set_viewport_size({"width":width, "height":height})
+                expect(page.locator("#downloadBtn")).to_be_visible()
+                controls = [page.locator("#" + name).bounding_box() for name in
+                            ("prevTrackBtn", "playBtn", "nextTrackBtn", "downloadBtn")]
+                for left, right in zip(controls, controls[1:]):
+                    self.assertLessEqual(left["x"] + left["width"], right["x"])
+                page.locator("#playBtn").click(timeout=1500)
+                page.wait_for_function("document.querySelector('audio').currentTime > 0")
+                page.locator("audio").evaluate("a => {a.pause(); a.currentTime = 0}")
+            page.set_viewport_size({"width":1280, "height":720})
             expect(versions.locator("option")).to_have_count(4)
             other = login()
             expect(other.locator("#chatList")).not_to_contain_text("Psychosocial")

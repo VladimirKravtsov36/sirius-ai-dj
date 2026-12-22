@@ -95,3 +95,38 @@ class Recovery(unittest.TestCase):
                 self.assertIn("подтвердить", chat["events"][-1]["text"])
                 self.assertFalse(chat.get("active_job"))
                 self.assertEqual(len(gen.releases), 1)
+
+    def test_volume_recovers_without_resubmitting(self):
+        from pathlib import Path
+
+        gen = Generator()
+        with tempfile.TemporaryDirectory() as root, TestClient(demo(root, gen)) as client:
+            client.post("/login", json={"password":"demo"})
+            cid = client.post("/chats").json()["id"]
+            jid = client.post("/turns", json={"chat_id":cid,"message":"Jazz"}).json()["active_job"]
+            volume = Path(root) / "generations"
+            saved = volume.rename(Path(root) / "paused")
+            volume.touch()
+            try:
+                pending = client.get("/jobs/"+jid).json()
+                self.assertEqual(pending["status"], "running")
+                self.assertIsNone(pending["result_audio_id"])
+            finally:
+                volume.unlink()
+                saved.rename(volume)
+            ready = client.get("/jobs/"+jid).json()
+            self.assertEqual(ready["status"], "done")
+            self.assertEqual(client.get("/audio/"+ready["result_audio_id"]).content, gen.audio)
+            self.assertEqual(len(gen.releases), 1)
+
+    def test_failed_navigation_preserves_job_watcher(self):
+        gen = Generator()
+        with tempfile.TemporaryDirectory() as root, live_browser(demo(root, gen)) as login:
+            page = login()
+            send(page, "Psychosocial в стиле джаз")
+            expect(page.locator("#prompt")).to_be_disabled()
+            page.route("**/chats", lambda route: route.abort())
+            with page.expect_event("requestfailed"):
+                page.locator("#newChatBtn").click()
+            expect(page.locator("#downloadBtn")).to_be_visible(timeout=9000)
+            expect(page.locator("#prompt")).to_be_enabled()

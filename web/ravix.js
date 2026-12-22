@@ -2,7 +2,7 @@ const $ = selector => document.querySelector(selector);
 const input = $('#prompt');
 const dialog = $('#login');
 let active, chats = [];
-let revision = 0;
+let revision = 0, navigation = 0;
 
 $('#dj').dataset.day = $('#dj').src;
 $('#brandImg').dataset.daySrc = $('#brandImg').src;
@@ -111,10 +111,11 @@ function watch(chat, current) {
 }
 
 async function openChat(id) {
-  const current = ++revision;
+  const current = ++navigation;
   drawer(false);
   const chat = id ? await api('/chats/' + id) : await api('/chats', {});
-  if (current !== revision) return;
+  if (current !== navigation) return;
+  revision++;
   if (!id) chats.unshift({id:chat.id, title:chat.title});
   input.value = '';
   render(chat);

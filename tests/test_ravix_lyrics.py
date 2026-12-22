@@ -103,3 +103,41 @@ class MissingLyrics(unittest.TestCase):
             client.get("/jobs/" + jid)
             self.assertIn("active_job", client.post("/turns", json=retry).json())
             self.assertEqual(len(calls), 4)
+
+    def test_provider_busy_preserves_lyrics_prompt(self):
+        import httpx
+
+        class BusyOnce(Generator):
+            def __call__(self, request):
+                response = super().__call__(request)
+                if request.url.path == "/release_task" and len(self.releases) == 1:
+                    return httpx.Response(429)
+                return response
+
+        contexts = []
+
+        def observe(messages, info):
+            contexts.append(messages[0].parts[-1].content)
+            return reference(messages, info)
+
+        generator = BusyOnce()
+        with tempfile.TemporaryDirectory() as root, TestClient(demo(root, generator, observe, Missing())) as client:
+            client.post("/login", json={"password":"demo"})
+            cid = client.post("/chats").json()["id"]
+            client.post("/turns", json={"chat_id":cid,"message":"Знаешь ли ты в стиле Du Hast"})
+            reply = {"chat_id":cid,"message":WORDS}
+            self.assertEqual(client.post("/turns", json=reply).status_code, 409)
+            self.assertIn("active_job", client.post("/turns", json=reply).json())
+            self.assertEqual(len(contexts), 2)
+            self.assertEqual(generator.releases[-1]["lyrics"], WORDS)
+
+    def test_lyrics_storage_failure_is_not_model_failure(self):
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as root, TestClient(demo(root, Generator(), reference, Missing())) as client:
+            client.post("/login", json={"password":"demo"})
+            cid = client.post("/chats").json()["id"]
+            client.post("/turns", json={"chat_id":cid,"message":"Знаешь ли ты в стиле Du Hast"})
+            (Path(root) / "tracks").touch()
+            chat = client.post("/turns", json={"chat_id":cid,"message":WORDS}).json()
+            self.assertIn("хранилищ", chat["events"][-1]["text"])

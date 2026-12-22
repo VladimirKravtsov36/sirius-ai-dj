@@ -1,5 +1,6 @@
 """One-shot submission and observation of an ACE-Step cover."""
 import asyncio
+from copy import deepcopy
 import json
 import re
 import secrets
@@ -82,6 +83,13 @@ def parameters(plan, lyrics, source):
                 thinking=False, use_cot_caption=False, use_cot_language=False, use_format=False)
 
 
+def unconfirmed(job, store):
+    job["status"] = "unknown"
+    store.save_generation(job)
+    return dict(role="assistant", text="Не удалось подтвердить запуск ACE-Step. Повтора не было.",
+                job_id=job["job_id"])
+
+
 def failure(job, store, message):
     job["status"] = "failed"
     store.save_generation(job)
@@ -134,9 +142,7 @@ async def start_cover(chat, plan, *, sid, store, catalog, original, ace, retry=N
         if isinstance(exc, (OSError, httpx.ConnectError, httpx.ConnectTimeout)):
             ace.cleanup(jid)
             return failure(job, store, "Не удалось подготовить или отправить файлы в ACE-Step.")
-        job["status"] = "unknown"
-        store.save_generation(job)
-        return dict(role="assistant", text="Не удалось подтвердить запуск ACE-Step. Повтора не было.", job_id=jid)
+        return unconfirmed(job, store)
     job["status"] = "running"
     chat["active_job"] = jid
     chat["selected_id"] = tid
@@ -148,6 +154,22 @@ async def start_cover(chat, plan, *, sid, store, catalog, original, ace, retry=N
 
 
 async def poll(chat, job, sid, store, ace):
+    # Publish only once the WAV, recipe and chat snapshot have all been written.
+    pending = deepcopy(chat)
+    updated = pending["jobs"][job["job_id"]]
+    try:
+        await finish(pending, updated, sid, store, ace)
+    except OSError:
+        # Keep polling this task if the shared volume becomes unavailable.
+        return
+    if updated["status"] != "running":
+        job.update(updated)
+        pending["jobs"][job["job_id"]] = job
+        chat.clear()
+        chat.update(pending)
+
+
+async def finish(chat, job, sid, store, ace):
     jid = job["job_id"]
     try:
         data = await ace.result(job["task_id"])

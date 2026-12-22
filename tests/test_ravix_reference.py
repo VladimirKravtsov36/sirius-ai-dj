@@ -97,3 +97,22 @@ class ReferenceCover(unittest.TestCase):
             self.assertIn("образец", chat["events"][-1]["text"])
             self.assertFalse(generator.releases)
             self.assertFalse(catalog.words)
+
+    def test_numeric_choice_must_be_used_for_cover(self):
+        def wrong(messages, info):
+            ctx = json.loads(messages[0].parts[-1].content)
+            if not ctx["tracks"]:
+                if len(messages) == 1:
+                    return choose_roles(messages, info)
+                return ModelResponse(parts=[TextPart('{"text":"Какую песню?", "choice_ids":["1:3","2:4"]}')])
+            return ModelResponse(parts=[ToolCallPart("cover", dict(src_audio="1:3", prompt="Jazz"))])
+
+        catalog, generator = Pair(), Generator()
+        with tempfile.TemporaryDirectory() as root, TestClient(demo(root, generator, wrong, catalog)) as client:
+            client.post("/login", json={"password":"demo"})
+            cid = client.post("/chats").json()["id"]
+            client.post("/turns", json={"chat_id":cid,"message":"Сделай кавер в стиле джаз"})
+            chat = client.post("/turns", json={"chat_id":cid,"message":"2"}).json()
+            self.assertFalse(generator.releases)
+            self.assertIn("Du Hast", chat["events"][-1]["text"])
+            self.assertEqual(chat["choices"], ["1:3","2:4"])

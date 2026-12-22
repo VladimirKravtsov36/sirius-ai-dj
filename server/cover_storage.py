@@ -88,4 +88,3 @@ class Storage:
         if audio is not None:
             path.write_bytes(audio)
         write_json(path.parent / "recipe.json", job)
-

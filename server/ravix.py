@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from server.music import selection_number, CatalogError, Yandex, converse, openrouter, prepare_track
 from server.cover_storage import Storage
-from server.generation import Ace, poll, start_cover
+from server.generation import Ace, poll, start_cover, unconfirmed
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 
@@ -83,10 +83,7 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
         if chat:
             for job in chat.get("jobs", {}).values():
                 if job["status"] == "submitting":
-                    job["status"] = "unknown"
-                    chat["events"].append(dict(role="assistant", job_id=job["job_id"],
-                                               text="Не удалось подтвердить запуск ACE-Step. Повтора не было."))
-                    store.save_generation(job)
+                    chat["events"].append(unconfirmed(job, store))
                     store.save_chat(sid, cid, chat)
             chats[sid, cid] = chat
 
@@ -167,6 +164,7 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
             retry = chat.get("jobs", {}).get(data.retry_job_id)
             if not retry or retry["status"] != "failed" or retry.get("retried"):
                 raise HTTPException(409, "Повтор недоступен. Обновите чат.")
+        pending_lyrics = chat.get("awaiting_lyrics")
         writing.add(data.chat_id)
         try:
             if not chat["events"]:
@@ -180,7 +178,7 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
                     if submitting.locked() or any(c.get("active_job") for c in chats.values()):
                         raise HTTPException(409, busy)
                     async with submitting:
-                        if not retry and chat.get("awaiting_lyrics"):
+                        if not retry and pending_lyrics:
                             message["kind"] = "lyrics"
                             store.save_lyrics(plan["src_audio"], text, sid)
                             chat.pop("awaiting_lyrics")
@@ -194,8 +192,8 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
                         for old in chat["events"]:
                             if old.get("job_id") == data.retry_job_id:
                                 old.pop("retry", None)
-                elif plan := chat.get("awaiting_lyrics"):
-                    event = await start(plan)
+                elif pending_lyrics:
+                    event = await start(pending_lyrics)
                 elif model is not None:
                     event = await converse(chat, model, catalog, start)
                 else:
@@ -203,6 +201,8 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
             except HTTPException as error:
                 if error.status_code == 409:
                     chat["events"].pop()
+                    if pending_lyrics:
+                        chat["awaiting_lyrics"] = pending_lyrics
                     if not chat["events"]:
                         chat["title"] = "Новый чат"
                     store.save_chat(sid, data.chat_id, chat)
@@ -210,8 +210,10 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
                 event = dict(role="assistant", text=error.detail)
             except CatalogError as exc:
                 event = dict(role="assistant", text=str(exc))
+            except OSError:
+                event = dict(role="assistant", text="Ошибка хранилища. Повторите попытку позже.")
             except Exception:
-                event = dict(role="assistant", text="OpenRouter недоступен. Попробуйте позже.")
+                event = dict(role="assistant", text="Не удалось подготовить кавер.")
             chat["events"].append(event)
             chat["updated"] = time.time()
             store.save_chat(sid, data.chat_id, chat)

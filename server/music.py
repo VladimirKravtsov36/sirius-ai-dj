@@ -250,7 +250,17 @@ async def converse(chat, model, catalog, start):
                     return dict(role="assistant", text="Какую другую запись взять как образец?")
             else:
                 plan["reference_audio"] = change["reference_audio"]
+        roles = (plan["src_audio"], plan["reference_audio"])
+        if change.get("action") == "replace":
+            roles = (plan["reference_audio"],)
+        if chosen and chosen not in roles:
+            return dict(role="assistant", text=f"Вы выбрали {describe(tracks[chosen])}. "
+                                               "Уточните, какую роль играет эта запись.")
         return await start(plan)
+    except CatalogError:
+        raise
+    except Exception:
+        return dict(role="assistant", text="OpenRouter недоступен. Попробуйте позже.")
     reply = run.output
     event = dict(role="assistant", text=reply.text)
     allowed = found or set(choices)

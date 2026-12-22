@@ -6,7 +6,7 @@
 
 **Blocked by** — [04 · Создать кавер по описанию и скачать WAV](04-text-cover.md)
 
-**Status** — implemented · Chromium с подменёнными провайдерами, реальный запуск в 11
+**Status** — done · [границы проверки](11-runpod-acceptance.md)
 
 ## Критерии приёмки
 

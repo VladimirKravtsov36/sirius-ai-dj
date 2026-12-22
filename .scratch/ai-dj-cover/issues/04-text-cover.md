@@ -6,7 +6,7 @@
 
 **Blocked by** — [02 · Найти песню через search_music и послушать оригинал](02-music-search.md)
 
-**Status** — implemented · Chromium с подменёнными провайдерами, реальный запуск в 11
+**Status** — done · [границы проверки](11-runpod-acceptance.md)
 
 ## Критерии приёмки
 

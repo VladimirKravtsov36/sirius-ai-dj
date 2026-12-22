@@ -82,3 +82,23 @@ class MissingLyrics(unittest.TestCase):
             self.assertEqual(catalog.words, ["1:3"])
             self.assertEqual(len(contexts), 3)
             self.assertTrue(all("Свет за окном" not in context for context in contexts))
+
+    def test_conflict_keeps_prompt_and_retry_out_of_model(self):
+        catalog, generator = Missing(), Generator()
+        calls = []
+
+        def observe(messages, info):
+            calls.append(messages[0].parts[-1].content)
+            return reference(messages, info)
+
+        with tempfile.TemporaryDirectory() as root, TestClient(demo(root, generator, observe, catalog)) as client:
+            client.post("/login", json={"password":"demo"})
+            first, second = [client.post("/chats").json()["id"] for _ in range(2)]
+            for cid in (first, second):
+                client.post("/turns", json={"chat_id":cid,"message":"Знаешь ли ты в стиле Du Hast"})
+            jid = client.post("/turns", json={"chat_id":first,"message":WORDS}).json()["active_job"]
+            retry = {"chat_id":second,"message":WORDS}
+            self.assertEqual(client.post("/turns", json=retry).status_code, 409)
+            client.get("/jobs/" + jid)
+            self.assertIn("active_job", client.post("/turns", json=retry).json())
+            self.assertEqual(len(calls), 4)

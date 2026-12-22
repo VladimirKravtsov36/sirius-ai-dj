@@ -38,7 +38,7 @@ class Browser(unittest.TestCase):
             browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
 
             def login():
-                page = browser.new_page()
+                page = browser.new_context().new_page()
                 page.on("pageerror", lambda e: print(e))
                 page.set_default_timeout(5000)
                 page.goto(url, wait_until="domcontentloaded", timeout=25000)
@@ -81,7 +81,7 @@ def live_browser(app):
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
         try:
             def login():
-                page = browser.new_page()
+                page = browser.new_context().new_page()
                 page.set_default_timeout(10000)
                 page.goto(url, wait_until="domcontentloaded")
                 page.get_by_label("Пароль").fill("demo")

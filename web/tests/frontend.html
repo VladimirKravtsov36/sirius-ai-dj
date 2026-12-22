@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>web frontend tests</title></head><body>
+<div id="dj"></div><div id="status"></div>
+<div class="messages" id="messages"></div>
+<div class="suggestions"><button>🌙 тест</button></div>
+<div id="tracksLine"></div>
+<form class="composer" id="chatForm"><input id="prompt"><button class="send"></button></form>
+<button id="newChatBtn" type="button">Новый чат</button>
+<input class="file-input" type="file" data-role="source">
+<input class="file-input" type="file" data-role="reference">
+<div class="side-panel"><div class="result-card" id="result">
+<span class="player-live"><i></i> МИКС ГОТОВ</span>
+<div id="vinylDisc"></div><h3 id="trackName"></h3><p id="trackDesc"></p>
+<input id="seekBar" type="range"><span id="currentTime"></span><span id="duration"></span>
+<button id="saveBtn"></button><button id="prevTrackBtn"></button><button id="playBtn"></button><button id="nextTrackBtn"></button><button id="downloadBtn"></button>
+<span id="playState"></span>
+</div></div>
+<div id="wave"></div><div id="toast"></div>
+<div class="nav"><button data-page="studio"></button><button data-page="collection"></button></div>
+<pre id="out"></pre>
+
+<script>
+const state = {
+  chats: [], turns: [], uploads: [], chatCounter: 0,
+  turnQueue: [], createFail: false, lateResolve: null,
+};
+window.__testState = state;
+window.__API_OVERRIDE__ = {
+  async createChat() {
+    if (state.createFail) {
+      state.createFail = false;
+      const error = new Error('Сервер недоступен');
+      error.status = 503;
+      throw error;
+    }
+    const chatId = 'chat-' + (++state.chatCounter);
+    state.chats.push(chatId);
+    return { chat_id: chatId };
+  },
+  turn(text, chatId) {
+    state.turns.push({ text, chatId });
+    const handler = state.turnQueue.shift();
+    if (handler) return handler(text, chatId);
+    return Promise.resolve({ kind: 'error', message: 'Нет подготовленного ответа', options: [],
+      plan: null, track: null, plan_id: null, result_audio_id: null, result_kind: null,
+      result_note: null, source_title: null, reference_title: null, chat_id: chatId });
+  },
+  upload(file, role, chatId) {
+    state.uploads.push({ name: file.name, role, chatId });
+    return Promise.resolve({ audio_id: 'upload-1', title: file.name, duration_ms: 1000,
+      role, chat_id: chatId });
+  },
+  audioUrl(id) { return '/audio/' + encodeURIComponent(id); },
+};
+</script>
+<script src="../app.js"></script>
+<script>
+const out = [];
+const errors = [];
+window.onerror = (message) => errors.push(String(message));
+function check(name, ok) { out.push((ok ? 'PASS ' : 'FAIL ') + name); }
+function pause(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+function g(name) { return eval(name); }
+function askOptions(chatId) {
+  return { kind: 'ask', ask_kind: 'track_choice', message: 'Найдено несколько записей. Выберите номер.',
+    options: [
+      { number: 1, label: 'Rammstein — Du Hast | Sehnsucht | 3:55', track_id: 't1', title: 'Du Hast' },
+      { number: 2, label: 'SKÁLD — Du Hast | Huldufólk | 3:42', track_id: 't2', title: 'Du Hast' },
+    ],
+    plan: null, track: null, plan_id: null, result_audio_id: null, result_kind: null,
+    result_note: null, source_title: null, reference_title: null, chat_id: chatId };
+}
+function readyOriginal(chatId) {
+  return { kind: 'ready', message: 'Выбрана запись «Du Hast — Rammstein».',
+    track: { role: 'source', track_id: 't1', title: 'Du Hast', artists: ['Rammstein'], audio_id: 'original-1' },
+    plan: null, plan_id: null, options: [], result_audio_id: 'original-1', result_kind: 'original',
+    result_note: 'Оригинал без изменений.', source_title: 'Du Hast', reference_title: null, chat_id: chatId };
+}
+function readyNoAudio(chatId) {
+  return { kind: 'ready', message: 'Песня выбрана.',
+    track: { role: 'source', track_id: 't2', title: 'Du Hast', artists: ['SKÁLD'], audio_id: null },
+    plan: null, plan_id: null, options: [], result_audio_id: null, result_kind: null,
+    result_note: 'Песня выбрана. Прослушать её пока нельзя.', source_title: 'Du Hast',
+    reference_title: null, chat_id: chatId };
+}
+function page() { return document.getElementById('messages'); }
+function tracks() { return document.getElementById('tracksLine').textContent; }
+function player() { return document.getElementById('result'); }
+function live() { return document.querySelector('.player-live').textContent; }
+
+async function run() {
+  await pause(20);
+  check('initial page load creates chat', state.chats.length === 1 && g('activeChatId') === state.chats[0]);
+
+  const firstChat = g('activeChatId');
+  state.turnQueue.push((text, chatId) => Promise.resolve(askOptions(chatId)));
+  await sendPrompt('Найди Du Hast');
+  check('turn uses active chat_id', state.turns.at(-1).chatId === firstChat);
+  check('catalogue shows several releases', g('resultButtons').length === 2);
+
+  state.turnQueue.push((text, chatId) => Promise.resolve(readyOriginal(chatId)));
+  g('resultButtons')[0].click();
+  await pause(20);
+  check('choice sends number to same chat',
+    state.turns.at(-1).text === '1' && state.turns.at(-1).chatId === firstChat);
+  check('original player shown', player().classList.contains('show'));
+  check('original audio loaded', g('audio').src.endsWith('/audio/original-1'));
+  check('original label', live().includes('ОРИГИНАЛ'));
+  check('original note shown', document.getElementById('trackDesc').textContent.includes('Оригинал без изменений.'));
+  check('selected track remembered', tracks() === 'Песня: Du Hast');
+
+  await startNewChat();
+  await pause(10);
+  const secondChat = g('activeChatId');
+  check('new chat id differs', secondChat !== firstChat);
+  check('new chat clears messages and input', page().children.length === 0 && document.getElementById('prompt').value === '');
+  check('new chat clears tracks', tracks() === '');
+  check('new chat stops old player', !player().classList.contains('show') && g('audio').src === '');
+
+  state.turnQueue.push((text, chatId) => Promise.resolve(readyNoAudio(chatId)));
+  await sendPrompt('Найди Du Hast');
+  check('track without audio shows result_note', page().textContent.includes('Прослушать её пока нельзя'));
+  check('track without audio keeps player hidden', !player().classList.contains('show'));
+
+  const oldChat = g('activeChatId');
+  state.turnQueue.push(() => new Promise((resolve) => { state.lateResolve = resolve; }));
+  sendPrompt('долгий запрос');
+  await pause(10);
+  await startNewChat();
+  const thirdChat = g('activeChatId');
+  check('late-response test uses a new chat', thirdChat !== oldChat);
+  state.lateResolve(readyOriginal(oldChat));
+  await pause(20);
+  check('late response ignored', page().children.length === 0 && tracks() === '' && !player().classList.contains('show'));
+  check('new chat state kept', g('activeChatId') === thirdChat);
+
+  const uploadInput = document.querySelector('.file-input[data-role="source"]');
+  Object.defineProperty(uploadInput, 'files', { value: [{ name: 'song.wav' }], configurable: true });
+  uploadInput.dispatchEvent(new Event('change'));
+  await pause(20);
+  check('upload uses active chat_id', state.uploads.at(-1).chatId === g('activeChatId'));
+  check('upload result text', page().textContent.includes('Песня: song.wav.'));
+
+  await startNewChat();
+  state.createFail = true;
+  await startNewChat();
+  check('chat creation error is reported', document.getElementById('toast').textContent.includes('Не удалось открыть новый чат'));
+  check('chat stays usable after creation error', g('activeChatId') === null);
+  await startNewChat();
+  check('chat creation retried successfully', g('activeChatId') !== null);
+
+  const chatFor409 = g('activeChatId');
+  state.turnQueue.push((text, chatId) => Promise.resolve(askOptions(chatId)));
+  await sendPrompt('Найди Du Hast');
+  check('options available before conflict', g('resultButtons').length === 2);
+  state.turnQueue.push(() => { const e = new Error('занято'); e.status = 409; return Promise.reject(e); });
+  await sendPrompt('1');
+  check('409 keeps retry options', g('resultButtons').length === 2);
+  check('409 keeps choice message', page().textContent.includes('Выбор сохранён'));
+
+  state.turnQueue.push(() => { const e = new Error('Чат не найден'); e.status = 404; return Promise.reject(e); });
+  await sendPrompt('ещё');
+  check('missing chat error reported', page().textContent.includes('Не удалось получить ответ'));
+  await startNewChat();
+  check('new chat available after missing chat', g('activeChatId') !== null && chatFor409 !== g('activeChatId'));
+
+  check('no javascript errors', errors.length === 0);
+  document.getElementById('out').textContent = out.join('\n');
+}
+run().catch((error) => {
+  document.getElementById('out').textContent = out.join('\n') + '\nTHREW ' + error.message;
+});
+</script>
+</body></html>

@@ -22,7 +22,7 @@ from contextlib import closing, contextmanager
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock
+from threading import Lock, Thread
 from typing import Any
 
 import anyio
@@ -37,9 +37,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from agent import ConversationContext, TrackRef, run_turn  # noqa: E402
+from agent.acestep import AceStepClient, AceStepError, preview_cover_request, publish_cover  # noqa: E402
 from agent.openrouter import AUTO_OPENROUTER_MODELS, select_openrouter_model  # noqa: E402
 from agent.outputs import AskKind, AudioRef, ChoiceOption, EditPlan, Operation, TurnResult  # noqa: E402
-from agent.providers import GEMINI_DEFAULT_MODEL, select_model  # noqa: E402
+from agent.providers import GEMINI_DEFAULT_MODEL, fetch_catalog_lyrics, select_model  # noqa: E402
 from agent.session import choice_number, is_choice_message, is_confirmation  # noqa: E402
 from agent.tools import TrackSearchError, _option_from_match  # noqa: E402
 from audio_mix import mix_tracks  # noqa: E402
@@ -58,9 +59,17 @@ CHANNELS = 2
 MAX_TRACK_MS = 15 * 60_000
 MAX_UPLOAD_BYTES = 100_000_000
 MAX_SAVED_WAVS = 12
+MAX_CHAT_UPLOADS = 2
 ROLES = ("source", "reference")
 UPLOAD_OPTION_NUMBER = 2  # «Загрузить свой файл» в списке агента
 UPLOAD_HINT = "Нажмите «Прикрепить файл» рядом с полем ввода и выберите свой аудиофайл."
+UPLOAD_LIMIT_MESSAGE = "Можно прикрепить не больше двух файлов."
+OWN_UPLOAD_EDIT_ANSWER = (
+    "Изменить звучание своего файла сейчас не могу: нейросеть выключена. Слушать и сводить файлы можно."
+)
+MIX_NEEDS_TWO_UPLOADS = "Для сведения нужны два своих файла."
+EDITING_MESSAGE = "Меняю песню…"
+EDIT_BUSY_MESSAGE = "Подождите, идёт другая правка."
 MODEL_UNAVAILABLE_NOTE = "Работаю без нейросети: нахожу и выдаю песню, но не меняю её."
 _UNSET = object()
 _CLIENT: Any = _UNSET
@@ -109,6 +118,7 @@ class Chat:
         self.queue: list[QueueEntry] = []  # очередь песен отдельно от переписки
         self.queue_pos = -1  # текущая позиция очереди (индекс), -1 — ничего не выбрано
         self.fallback_choices: list = []  # открытый список релизов, собранный без модели
+        self.job: dict | None = None  # последняя задача правки: переживает перезапуск в SQLite
         self.title = "Новый чат"
         self.touched = time.time()
 
@@ -119,7 +129,9 @@ class Chat:
         """
         if event.get("type") == "user" and self.title == "Новый чат":
             self.title = event["message"].strip()[:40] or self.title
-        self.log.append({key: value for key, value in event.items() if not key.startswith("queue")})
+        stored = {key: value for key, value in event.items() if not key.startswith("queue")}
+        stored.setdefault("created_at_ms", int(time.time() * 1000))
+        self.log.append(stored)
         del self.log[:-MAX_CHAT_EVENTS]
         self.touched = time.time()
 
@@ -127,8 +139,13 @@ class Chat:
         """Состояние чата для страницы: история, выбранные песни, очередь и последний результат."""
         last_player = next((event.get("result_audio_id") for event in reversed(self.log)
                             if event.get("type") == "answer" and event.get("result_audio_id")), None)
-        return {"chat_id": self.id, "title": self.title, "events": list(self.log),
-                "last_result_audio_id": last_player, **_titles(self), **_queue_view(self)}
+        state = {"chat_id": self.id, "title": self.title, "events": list(self.log),
+                 "last_result_audio_id": last_player, **_titles(self), **_queue_view(self),
+                 **_versions_view(self.log)}
+        job = self.job
+        if job:
+            state["job"] = _job_view(job)
+        return state
 
     def to_dict(self) -> dict:
         """Всё, что переживает перезапуск сервера; ожидающие вопросы и подсказки не сохраняются."""
@@ -142,6 +159,7 @@ class Chat:
             "queue_pos": self.queue_pos,
             "uploads": {key: value.model_dump(mode="json") for key, value in self.uploads.items()},
             "files": {key: str(value) for key, value in self.files.items()},
+            "job": self.job,
         }
 
     @classmethod
@@ -160,6 +178,8 @@ class Chat:
             chat.uploads[key] = UploadedFile.model_validate(value)
         for key, value in (data.get("files") or {}).items():
             chat.files[key] = Path(value)
+        job = data.get("job")
+        chat.job = dict(job) if isinstance(job, dict) else None
         return chat
 
 
@@ -174,6 +194,8 @@ UPLOAD_LIMITS: dict = {}  # переопределяет лимиты ingest_upl
 # (track_id, *, duration_ms, output_dir) -> AudioRef; WAV публикуется в output_dir.
 CATALOG_RESOLVER: Callable[..., AudioRef] | None = None  # назначается после _default_catalog_resolver
 _TURN_LOCK = Lock()  # общая обработка (FFmpeg, будущее GPU): одна операция на сервер
+_EDIT_LOCK = Lock()  # одна фоновая правка ACE-Step на весь сервер
+_JOB_LOCK = Lock()  # атомарные снимки задачи правки для /jobs и состояния чата
 _CHAT_REGISTRY_LOCK = Lock()
 MODEL_TIMEOUT_S = 60.0
 MAX_CHATS = 64
@@ -231,6 +253,116 @@ def reset() -> None:
     CHATS.clear()
     UPLOADS.clear()
     AUDIO_FILES.clear()
+
+
+def _event_title(event: dict) -> str | None:
+    """Название записи из события истории: трек, результат или «Песня»."""
+    track = event.get("track")
+    if isinstance(track, dict) and track.get("title"):
+        return str(track["title"])
+    if event.get("result_title"):
+        return str(event["result_title"])
+    return None
+
+
+def _versions_view(events: list[dict]) -> dict:
+    """Версии из истории чата: оригинал первым, затем доставленные правки/сведение."""
+    versions: list[dict] = []
+    seen: set[str] = set()
+    active: str | None = None
+    for event in events:
+        kind = event.get("type")
+        if kind == "upload":
+            audio_id = event.get("audio_id")
+            title = event.get("title") or "Своя запись"
+            result_kind = event.get("result_kind") or "original"
+        elif kind == "answer":
+            audio_id = event.get("result_audio_id")
+            if not audio_id:
+                continue
+            title = _event_title(event) or "Песня"
+            result_kind = event.get("result_kind") or "original"
+        else:
+            continue
+        if not audio_id:
+            continue
+        active = audio_id
+        if audio_id in seen:
+            continue
+        seen.add(audio_id)
+        versions.append({
+            "audio_id": audio_id,
+            "title": title,
+            "label": "Оригинал" if not versions else f"Версия {len(versions)}",
+            "result_kind": result_kind,
+            "created_at_ms": int(event.get("created_at_ms") or 0),
+        })
+    return {"versions": versions, "active_version_id": active}
+
+
+def _job_view(job: dict) -> dict:
+    """Публичная форма задачи: без внутренних отметок времени и сырых ошибок."""
+    now = int(time.time() * 1000)
+    started = int(job.get("started_at_ms") or now)
+    finished = int(job.get("finished_at_ms") or now)
+    return {
+        "job_id": job.get("job_id"),
+        "chat_id": job.get("chat_id"),
+        "status": job.get("status") or "editing",
+        "phase": "editing",
+        "elapsed_ms": max(0, finished - started),
+        "result": job.get("result"),
+    }
+
+
+def _update_job(chat: Chat, **fields) -> None:
+    """Заменить снимок задачи атомарно: фоновый поток и опрос не мешают друг другу."""
+    with _JOB_LOCK:
+        job = dict(chat.job or {})
+        job.update(fields)
+        chat.job = job
+
+
+def _new_job(chat: Chat, *, request_id: str | None = None) -> dict:
+    now = int(time.time() * 1000)
+    return {
+        "job_id": secrets.token_hex(12),
+        "chat_id": chat.id,
+        "request_id": request_id or secrets.token_hex(12),
+        "status": "editing",
+        "started_at_ms": now,
+        "finished_at_ms": None,
+        "result": None,
+    }
+
+
+def _recover_loaded_job(chat: Chat) -> None:
+    """Незаконченная задача после перезапуска не может продолжиться: показать ошибку."""
+    job = chat.job
+    if not job or job.get("status") != "editing":
+        return
+    payload = {
+        "kind": "error",
+        "error_code": "failed",
+        "message": "Правка не завершена: сервер был перезапущен.",
+        "plan": None,
+        "track": None,
+        "plan_id": None,
+        "options": [],
+        "ask_kind": None,
+        "reason": None,
+        "result_audio_id": None,
+        "result_kind": None,
+        "result_note": None,
+        "stub": True,
+        "queue_added": None,
+        **_titles(chat),
+        **_queue_view(chat),
+        **_versions_view(chat.log),
+        "chat_id": chat.id,
+    }
+    _update_job(chat, status="failed", finished_at_ms=int(time.time() * 1000), result=payload)
+    _persist(chat)
 
 
 def new_chat() -> Chat:
@@ -366,6 +498,18 @@ def _default_catalog_resolver(track_id: str, *, duration_ms: int | None = None,
 CATALOG_RESOLVER = _default_catalog_resolver
 
 
+def _default_lyrics(track_id: str) -> str | None:
+    """Текст песни из Яндекс Музыки; None, если его там нет или запрос не удался."""
+    try:
+        return fetch_catalog_lyrics(_yandex_client(), track_id)
+    except Exception:
+        LOGGER.info("Текст песни %s не получен.", track_id)
+        return None
+
+
+LYRICS = _default_lyrics
+
+
 def _upload_track_id(audio_id: str) -> str:
     return f"upload:{audio_id}"
 
@@ -406,8 +550,74 @@ def _select_upload(context: ConversationContext, role: str, audio_id: str, uploa
         context.last_edit = None
 
 
+def _default_ace_client():
+    """Клиент ACE-Step из переменных окружения; None — адрес не задан, правки не подключены."""
+    return AceStepClient.from_env() if os.getenv("ACESTEP_BASE_URL", "").strip() else None
+
+
+ACE_CLIENT = _default_ace_client
+
+
+def _cover_file(chat: Chat, audio_id: str | None) -> Path | None:
+    """Путь к WAV по audio_id: свой файл или результат в этом чате."""
+    if not audio_id:
+        return None
+    uploaded = chat.uploads.get(audio_id)
+    return uploaded.path if uploaded else chat.files.get(audio_id)
+
+
+def _execute_cover(chat: Chat, plan: EditPlan) -> tuple[str | None, str | None, str | None]:
+    """Правка всей песни через ACE-Step: запрос → проверка → новая версия в очереди чата."""
+    try:
+        client = ACE_CLIENT()
+    except AceStepError as error:
+        LOGGER.warning("ACE-Step не настроен: %s", error)
+        client = None
+    if client is None:
+        # Адрес не задан: результатом служит исходник без изменений.
+        return plan.source_id, "Звук пока не изменяется: генерация музыки ещё не подключена.", None
+    available = chat.uploads | chat.files
+    source = available.get(plan.source_id)
+    reference = available.get(plan.reference_id or "")
+    if source is None or (plan.reference_id and reference is None):
+        return None, None, "Не удалось изменить песню: исходные записи не найдены."
+    try:
+        source_wav = _cover_file(chat, plan.source_id).read_bytes()
+        reference_wav = _cover_file(chat, plan.reference_id).read_bytes() if plan.reference_id else None
+        result = client.cover(plan, source_wav, reference_wav)
+        audio_id, path, duration_ms = publish_cover(result.data, output_dir=_catalog_dir())
+    except AceStepError as error:
+        LOGGER.warning("ACE-Step: %s | %s", error.kind, (error.upstream or "")[:500])
+        message = ("Правки пока недоступны: сервер генерации не настроен." if error.kind == "config"
+                   else str(error))
+        return None, None, message
+    except OSError:
+        return None, None, "Не удалось изменить песню. Попробуйте другую правку."
+    AUDIO_FILES[audio_id] = path
+    chat.files[audio_id] = path
+    selected = chat.context.selected.get("source")
+    title = f"{selected.title if selected else 'Песня'} — версия"
+    _enqueue(chat, audio_id=audio_id, title=title, artist=", ".join(selected.artists) or None if selected else None,
+             duration_ms=duration_ms)
+    return audio_id, f"Песня изменена: {plan.caption}", None
+
+
+def _plan_title(chat: Chat, audio_id: str | None, fallback: str) -> str:
+    """Название записи плана для очереди: свой файл или выбранный трек."""
+    uploaded = chat.uploads.get(audio_id or "")
+    if uploaded is not None:
+        return uploaded.title
+    if audio_id:
+        for ref in chat.context.selected.values():
+            if ref.audio_id == audio_id and ref.title:
+                return ref.title
+    return fallback
+
+
 def _execute_plan(chat: Chat, plan: EditPlan) -> tuple[str | None, str | None, str | None]:
     """Вернуть (audio_id результата, пояснение, причина ошибки)."""
+    if plan.operation.is_cover:
+        return _execute_cover(chat, plan)
     try:
         if plan.operation is Operation.MIX_TRACKS:
             available = chat.uploads | chat.files
@@ -415,9 +625,10 @@ def _execute_plan(chat: Chat, plan: EditPlan) -> tuple[str | None, str | None, s
                                output_dir=_catalog_dir())
             AUDIO_FILES[mixed.audio_id] = mixed.path
             chat.files[mixed.audio_id] = mixed.path
-            source, reference = chat.context.selected.get("source"), chat.context.selected.get("reference")
+            source_title = _plan_title(chat, plan.source_id, "Песня")
+            reference_title = _plan_title(chat, plan.reference_id, "песня")
             _enqueue(chat, audio_id=mixed.audio_id,
-                     title=f"{source.title if source else 'Песня'} → {reference.title if reference else 'песня'}",
+                     title=f"{source_title} → {reference_title}",
                      duration_ms=mixed.duration_ms)
             note = (f"Настоящий переход: первая песня до {mixed.transition_s:g} с, "
                     f"затем вторая с {mixed.second_entry_s:g} с.")
@@ -496,6 +707,12 @@ def _attach_original(chat: Chat, result, payload: dict) -> dict:
                             duration_ms=track.effective_duration_ms, track_id=track.track_id)
     payload.update(result_audio_id=audio_id, result_kind="original",
                    result_note="Оригинал без изменений.", queue_added=added)
+    # Текст показывается только у записей из каталога: у своего файла его негде взять.
+    lyrics = None if track.track_id.startswith("upload:") or LYRICS is None else LYRICS(track.track_id)
+    if lyrics:
+        payload.update(lyrics=lyrics, lyrics_note=None)
+    else:
+        payload.update(lyrics=None, lyrics_note="Текста этой песни нет.")
     return payload
 
 
@@ -508,6 +725,13 @@ def _payload(chat: Chat, result) -> dict:
     if result.plan is None:
         return _attach_original(chat, result, payload) if result.track is not None else payload
     audio_id, note, problem = _execute_plan(chat, result.plan)
+    if result.plan.operation.is_cover:
+        request_preview = preview_cover_request(result.plan)
+        payload["message"] = f"План готов: {result.plan.caption}."
+        if "lyrics" in request_preview:
+            payload["lyrics"] = request_preview["lyrics"]
+        if problem is None and audio_id == result.plan.source_id:
+            payload["cover_request"] = request_preview
     if problem is not None:
         payload.update(kind="error", message=f"{result.message} {problem}", plan=None)
         return payload
@@ -521,7 +745,8 @@ def _payload(chat: Chat, result) -> dict:
                                               track_id=source.track_id)[1]
     payload.update(
         result_audio_id=audio_id, result_note=note,
-        result_kind="mix" if real else "unchanged", stub=not real,
+        result_kind=("mix" if result.plan.operation is Operation.MIX_TRACKS else "edited") if real else "unchanged",
+        stub=not real,
     )
     return payload
 
@@ -609,19 +834,75 @@ def _select_catalogue_track(chat: Chat, query: str, option) -> TurnResult:
                       track=chat.context.selected["source"])
 
 
-def _without_model(chat: Chat, message: str) -> TurnResult | None:
-    """Запасной путь, когда нейросеть недоступна: только поиск и выдача песни.
+_MIX_UPLOADS = re.compile(
+    r"\b(?:сведи(?:те)?|соедини(?:те)?|сделай(?:те)?\s+переход)\b",
+    re.IGNORECASE,
+)
 
-    Правки и вопросы остаются без ответа — для них нужна модель.
-    """
+
+def _is_mix_request(message: str) -> bool:
+    return bool(_MIX_UPLOADS.search(message))
+
+
+def _upload_pair(chat: Chat, message: str) -> tuple[str, str] | None:
+    """Два своих файла чата; если в реплике названы оба — в порядке упоминания."""
+    if len(chat.uploads) < 2:
+        return None
+    folded = message.casefold()
+    hits: list[tuple[int, str]] = []
+    for audio_id, uploaded in chat.uploads.items():
+        title = uploaded.title.casefold().strip()
+        if not title:
+            continue
+        position = folded.find(title)
+        if position != -1:
+            hits.append((position, audio_id))
+    ordered: list[str] = []
+    for _, audio_id in sorted(hits, key=lambda item: item[0]):
+        if audio_id not in ordered:
+            ordered.append(audio_id)
+    if len(ordered) >= 2:
+        return ordered[0], ordered[1]
+    source, reference = chat.context.selected.get("source"), chat.context.selected.get("reference")
+    if (
+        source is not None and reference is not None
+        and source.audio_id in chat.uploads and reference.audio_id in chat.uploads
+        and source.audio_id != reference.audio_id
+    ):
+        return source.audio_id, reference.audio_id  # type: ignore[return-value]
+    first, second = list(chat.uploads)[:2]
+    return first, second
+
+
+def _without_model(chat: Chat, message: str) -> TurnResult | None:
+    """Запасной путь, когда нейросеть недоступна: поиск, выдача песни и сведение своих файлов."""
     selected = chat.context.selected.get("source")
+    source_is_upload = bool(
+        selected is not None
+        and (selected.audio_id in chat.uploads or selected.track_id.startswith("upload:"))
+    )
+    edit_own_upload = source_is_upload or (selected is None and bool(chat.uploads))
     if is_confirmation(message)[0] or message.casefold() in {"нет", "отмена", "стоп"}:
         return TurnResult(kind="ask", message=f"{MODEL_UNAVAILABLE_NOTE} Подтверждать нечего.")
+    if _is_mix_request(message):
+        pair = _upload_pair(chat, message)
+        if pair is not None:
+            plan = EditPlan(operation=Operation.MIX_TRACKS, source_id=pair[0], reference_id=pair[1])
+            return TurnResult(kind="ready", message=f"{MODEL_UNAVAILABLE_NOTE} Свожу две песни.", plan=plan)
+        if chat.uploads:
+            return TurnResult(kind="ask", message=MIX_NEEDS_TWO_UPLOADS)
     stripped, head = _split_message(message)
-    looks_like_edit = bool(selected is not None and not _QUOTED.search(message)
-                           and not _LEAD.match(message.strip()) and head != stripped)
+    looks_like_edit = bool(
+        (selected is not None or edit_own_upload)
+        and head != stripped
+        and (edit_own_upload or (not _QUOTED.search(message) and not _LEAD.match(message.strip())))
+    )
+    if edit_own_upload and looks_like_edit:
+        return TurnResult(kind="ask", message=OWN_UPLOAD_EDIT_ANSWER)
     queries = [] if looks_like_edit else list(search_queries(message, skip=selected.title if selected else None))
     if not queries:
+        if edit_own_upload:
+            return TurnResult(kind="ask", message=OWN_UPLOAD_EDIT_ANSWER)
         if selected is not None:
             return TurnResult(kind="ready", message=f"{MODEL_UNAVAILABLE_NOTE} «{selected.title}» без изменений.",
                               track=selected)
@@ -683,6 +964,7 @@ def _trim_audio(keep_id: str | None = None) -> None:
     """Хранить последние WAV, сохраняя исходники всех открытых чатов и ответ."""
     protected = {keep_id}
     for chat in CHATS.copy().values():
+        protected |= set(chat.uploads)  # все свои файлы открытых чатов, даже старые
         protected |= {ref.audio_id for ref in chat.context.selected.values()}
         protected |= {entry.audio_id for entry in chat.queue}  # песня в очереди не удаляется
     paths = []
@@ -876,7 +1158,7 @@ async def turns(turn: TurnRequest) -> dict:
                 model, fallbacks = _turn_models()
                 result = await run_turn(message, chat.context, model=model, fallback_models=fallbacks,
                                         search=SEARCH, resolve_audio=partial(_resolve_audio, chat),
-                                        model_timeout=MODEL_TIMEOUT_S)
+                                        lyrics=LYRICS, model_timeout=MODEL_TIMEOUT_S)
                 payload = await anyio.to_thread.run_sync(_payload, chat, result)
                 if _model_failed(result):
                     # Все модели отказали: выдать песню без нейросети, если реплика похожа на поиск.
@@ -910,6 +1192,8 @@ async def audio(file: UploadFile = File(...), role: str = Form("source"),
         raise HTTPException(status_code=400, detail="Неизвестная роль файла.")
     chat = _get_chat(chat_id)
     with _exclusive_mutation(chat):
+        if len(chat.uploads) >= MAX_CHAT_UPLOADS:
+            raise HTTPException(status_code=409, detail=UPLOAD_LIMIT_MESSAGE)
         max_bytes = UPLOAD_LIMITS.get("max_bytes", MAX_UPLOAD_BYTES)
         data = await file.read(max_bytes + 1)
         try:

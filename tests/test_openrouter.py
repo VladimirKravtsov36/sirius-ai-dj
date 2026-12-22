@@ -79,7 +79,9 @@ class OpenRouterProviderTests(unittest.IsolatedAsyncioTestCase):
                     "Сделай тестовую песню джазовой.", ConversationContext(), model=model,
                     search=lambda query: [TrackMatch("test:1", "Demo", None, ("Demo",), None, 1000)],
                     resolve_audio=lambda track_id, **kwargs: AudioRef(audio_id="test-audio"),
+                    lyrics=lambda track_id: "Demo lyrics",
                 )
                 catalog.assert_not_called()
         self.assertEqual(result.kind, "ready")
         self.assertEqual(result.plan.operation, Operation.RESTYLE_BY_TEXT)
+        self.assertEqual(result.plan.lyrics, "Demo lyrics")

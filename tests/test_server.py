@@ -15,6 +15,7 @@ from pydantic_ai.models.function import FunctionModel
 
 import server.app as server
 from agent import ConversationContext
+from agent.acestep import AceStepBusy
 from yandex_music_search import TrackMatch
 
 
@@ -73,6 +74,10 @@ class ServerTests(unittest.TestCase):
         folder_patch = patch.object(server, "DATA_DIR", audio_dir)
         folder_patch.start()
         self.addCleanup(folder_patch.stop)
+        # Текст песни в тестах из подставного источника: реальный Яндекс не запрашивается.
+        demo_lyrics = patch.object(server, "LYRICS", lambda track_id: "Демо\nтекст песни")
+        demo_lyrics.start()
+        self.addCleanup(demo_lyrics.stop)
         self.client = TestClient(server.app)
         self.addCleanup(self.client.close)
         self.chat = self.new_chat()
@@ -97,8 +102,9 @@ class ServerTests(unittest.TestCase):
         ).json()
         decision = {"action": "ready", "operation": "repaint", "position": "beginning", "caption": "Add bass"}
         with patch.object(server, "MODEL_FACTORY", lambda: model_reply(decision, [])):
-            confirmation = self.ask("Добавь бас в начале")
-            self.assertEqual(confirmation["kind"], "confirm")
+            ready = self.ask("Добавь бас в начале")
+            self.assertEqual(ready["kind"], "ready")
+            self.assertEqual(ready["plan"]["operation"], "restyle_by_text")
 
         # Имитация записи SQLite от сборки, которая сохраняла весь контекст.
         chat = server.CHATS[self.chat]
@@ -114,7 +120,7 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(restored["queue"][0]["available"])
         self.assertIsNone(server.CHATS[self.chat].context.pending_plan)
         with patch.object(server, "MODEL_FACTORY", lambda: model_reply(decision, [])):
-            self.assertEqual(self.ask(f"да {confirmation['plan_id']}")["kind"], "ask")
+            self.assertEqual(self.ask("да ab12cd34")["kind"], "ask")
 
     def test_chat_limit_and_explicit_deletion_survive_restart(self):
         with patch.object(server, "MAX_CHATS", 1):
@@ -181,28 +187,24 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(audio.content.startswith(b"RIFF"))
         self.assertEqual(self.client.get("/audio/unknown").status_code, 404)
 
-    def test_fragment_confirmation_then_stale_plan_id_is_rejected(self):
+    def test_fragment_request_becomes_whole_song_cover_without_client_repaint(self):
         calls = []
         uploaded = self.upload("demo.wav", real_wav())
         self.assertEqual(uploaded["duration_ms"], 20_000)
         upload = {"audio_id": uploaded["audio_id"]}
         decision = {"action": "ready", "operation": "repaint", "position": "beginning", "caption": "Add bass"}
         with patch.object(server, "MODEL_FACTORY", lambda: model_reply(decision, calls)):
-            confirm = self.ask("Добавь бас в начале")
-            self.assertEqual(confirm["kind"], "confirm", confirm)
-            plan_id = confirm["plan_id"]
-            self.assertEqual((confirm["plan"]["start_s"], confirm["plan"]["end_s"]), (0, 15))
-
-            accepted = self.ask(f"да {plan_id}")
-            stale = self.ask(f"да {plan_id}")
-
-        self.assertEqual(accepted["kind"], "ready")
-        self.assertEqual(accepted["plan"]["operation"], "repaint")
-        self.assertEqual(accepted["result_audio_id"], upload["audio_id"])
-        # Повторное «да» без ожидающего плана ничего не запускает.
+            ready = self.ask("Добавь бас в начале")
+        self.assertEqual(ready["kind"], "ready", ready)
+        self.assertEqual(ready["plan"]["operation"], "restyle_by_text")
+        self.assertNotIn("start_s", ready["plan"])
+        self.assertNotIn("end_s", ready["plan"])
+        self.assertEqual(ready["plan"]["source_id"], upload["audio_id"])
+        self.assertEqual(ready["result_audio_id"], upload["audio_id"])
+        self.assertEqual(len(calls), 1)
+        stale = self.ask("да ab12cd34")
         self.assertEqual(stale["kind"], "ask")
         self.assertIsNone(stale["plan"])
-        self.assertEqual(len(calls), 1)
 
     def test_catalog_track_without_download_offers_upload(self):
         def search(query):
@@ -284,6 +286,138 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(chosen["result_kind"], "original")
         self.assertEqual(chosen["result_audio_id"], "catdemo1")
         self.assertEqual(search_calls, ["Du hast"])
+
+    def test_delivered_song_brings_lyrics_or_a_note_that_there_are_none(self):
+        calls, lyric_calls = [], []
+
+        def lyrics(track_id):
+            lyric_calls.append(track_id)
+            return "Du\nDu hast"
+
+        catalogue_track(self, calls)
+        with patch.object(server, "LYRICS", lyrics):
+            found = self.ask("Du hast")
+
+        self.assertEqual(found["lyrics"], "Du\nDu hast")
+        self.assertIsNone(found["lyrics_note"])
+        self.assertEqual(lyric_calls, ["demo:1"])
+
+        # Настоящий запрос чистит строки; пустой текст и сбой Яндекса значат «текста нет».
+        class FakeYandex:
+            def __init__(self, text, fail=False):
+                self.text, self.fail = text, fail
+
+            def tracks_lyrics(self, track_id):
+                if self.fail:
+                    raise RuntimeError("No lyrics found for track")
+                return self if self.text is not None else None
+
+            def fetch_lyrics(self):
+                return self.text
+
+        for text, fail, expected in (("  Du\r\nDu hast\r\n\r\n", False, "Du\nDu hast"),
+                                     ("  \n ", False, None), (None, True, None)):
+            with patch.object(server, "_CLIENT", FakeYandex(text, fail)):
+                self.assertEqual(server._default_lyrics("demo:1"), expected)
+
+        for answer in (None, "  \n "):
+            with patch.object(server, "LYRICS", lambda track_id, answer=answer: (answer or "").strip() or None):
+                missing = self.ask("Du hast")
+            self.assertIsNone(missing["lyrics"])
+            self.assertEqual(missing["lyrics_note"], "Текста этой песни нет.")
+            self.assertEqual(missing["kind"], "ready")
+
+    def test_cover_stub_shows_request_with_optional_lyrics(self):
+        class Catalogue:
+            def tracks_lyrics(self, track_id):
+                if track_id == "42:2":
+                    return None
+                if track_id == "42":
+                    return self
+                raise AssertionError(track_id)
+
+            def fetch_lyrics(self):
+                return "[00:01.00]Первая строка\n[00:02.00]Вторая строка"
+
+        with patch.object(server, "_CLIENT", Catalogue()):
+            lyrics = server._default_lyrics("42:2")
+        self.assertEqual(lyrics, "Первая строка\nВторая строка")
+
+        catalogue_track(self, [])
+        decision = {"action": "ready", "operation": "restyle_by_text",
+                    "source_query": "Demo", "caption": "Rap"}
+        for supplied in (lyrics, None, "  "):
+            server.CHATS[self.chat].context.selected.clear()
+            with self.subTest(supplied=supplied), \
+                    patch.object(server, "LYRICS", lambda track_id: supplied), \
+                    patch.object(server, "MODEL_FACTORY", lambda: model_reply(decision, [])), \
+                    patch.object(server, "ACE_CLIENT", return_value=None):
+                answer = self.ask("Сделай Demo в стиле рэп")
+
+            self.assertEqual(answer["kind"], "ready", answer)
+            self.assertTrue(answer["stub"])
+            self.assertEqual(answer["result_audio_id"], "catdemo1")
+            preview = answer["cover_request"]
+            self.assertEqual(preview["task_type"], "cover")
+            self.assertEqual(preview["messages"][0]["content"][1]["input_audio"]["data"], "<WAV: catdemo1>")
+            self.assertNotIn("lyrics_note", answer)
+            if supplied == lyrics:
+                self.assertEqual(answer["lyrics"], lyrics)
+                self.assertEqual(preview["lyrics"], lyrics)
+            else:
+                self.assertNotIn("lyrics", answer)
+                self.assertNotIn("lyrics", preview)
+            events = self.client.get(f"/chats/{self.chat}").json()["events"]
+            self.assertEqual(events[-1]["cover_request"], preview)
+
+    def test_cover_goes_to_ace_step_and_comes_back_as_a_new_version(self):
+        calls, sent = [], []
+        catalogue_track(self, calls)
+        decision = {"action": "ready", "operation": "restyle_by_text", "source_query": "Demo", "caption": "Jazz"}
+
+        def fake_cover(plan, source_wav, reference_wav=None):
+            sent.append((plan, source_wav, reference_wav))
+            from agent.acestep import CoverAudio
+            return CoverAudio(data=real_wav(5), duration_ms=5_000, sample_rate=8000, channels=1, bits=16)
+
+        class Client:
+            cover = staticmethod(fake_cover)
+
+        with patch.object(server, "LYRICS", lambda track_id: "La la la"), \
+                patch.object(server, "MODEL_FACTORY", lambda: model_reply(decision, [])), \
+                patch.object(server, "ACE_CLIENT", lambda: Client()):
+            edited = self.ask("Сделай Demo джазовой")
+
+        self.assertEqual(edited["kind"], "ready", edited)
+        self.assertEqual(edited["result_kind"], "edited")
+        self.assertFalse(edited["stub"])
+        self.assertNotEqual(edited["result_audio_id"], "catdemo1")
+        self.assertEqual(edited["source_title"], "Demo")
+        self.assertEqual(self.client.get(f"/audio/{edited['result_audio_id']}").status_code, 200)
+        plan, source_wav, reference_wav = sent[0]
+        self.assertEqual(plan.lyrics, "La la la")
+        self.assertTrue(source_wav.startswith(b"RIFF"))
+        self.assertIsNone(reference_wav)
+        queue = self.client.get(f"/chats/{self.chat}").json()["queue"]
+        self.assertEqual([entry["audio_id"] for entry in queue], [edited["result_audio_id"]])
+        self.assertTrue(queue[0]["title"].endswith("— версия"))
+
+        def failed(plan, source_wav, reference_wav=None):
+            raise AceStepBusy()
+
+        with patch.object(server, "LYRICS", lambda track_id: "La la la"), \
+                patch.object(server, "MODEL_FACTORY", lambda: model_reply(decision, [])), \
+                patch.object(server, "ACE_CLIENT", lambda: type("C", (), {"cover": staticmethod(failed)})()):
+            busy = self.ask("Сделай Demo джазовой")
+        self.assertEqual(busy["kind"], "error")
+        self.assertIn("Подождите, идёт другая правка.", busy["message"])
+
+        # Адрес ACE-Step не задан: правка не запускается, отдаётся исходник.
+        with patch.object(server, "LYRICS", lambda track_id: "La la la"), \
+                patch.object(server, "MODEL_FACTORY", lambda: model_reply(decision, [])), \
+                patch.object(server, "ACE_CLIENT", lambda: None):
+            unconfigured = self.ask("Сделай Demo джазовой")
+        self.assertEqual(unconfigured["result_kind"], "unchanged")
 
     def test_when_all_models_fail_the_song_is_still_found_and_delivered(self):
         search_calls = []
@@ -614,19 +748,20 @@ class ServerTests(unittest.TestCase):
         self.upload("a.wav", real_wav(20))
         decision = {"action": "ready", "operation": "repaint", "position": "beginning", "caption": "Add bass"}
         with patch.object(server, "MODEL_FACTORY", lambda: model_reply(decision, [])):
-            confirm = self.ask("Добавь бас в начале")
-        self.assertEqual(confirm["kind"], "confirm")
+            ready = self.ask("Добавь бас в начале")
+        self.assertEqual(ready["kind"], "ready")
+        self.assertEqual(ready["plan"]["operation"], "restyle_by_text")
         self.chat = self.new_chat()
         self.assertNotEqual(self.chat, first_chat)
 
         self.assertEqual(self.client.get(f"/chats/{self.chat}").json()["events"], [])
-        fresh = self.ask(f"да {confirm['plan_id']}")
+        fresh = self.ask("да ab12cd34")
 
         self.assertIn(fresh["kind"], {"ask", "error"})  # старое подтверждение отклонено
         self.assertIsNone(fresh["plan"])
         self.assertIsNone(fresh["source_title"])
         old = server.CHATS[first_chat].context
-        self.assertEqual(old.pending_plan.plan_id, confirm["plan_id"])
+        self.assertIsNone(old.pending_plan)
         self.assertIn("source", old.selected)
         self.assertEqual(self.client.get(f"/chats/{first_chat}").json()["source_title"], "a")
 

@@ -334,6 +334,7 @@
 .attach-size{font-size:11px;color:var(--muted);flex:0 0 auto}
 .attach-remove{flex:0 0 22px;width:22px;height:22px;border-radius:7px;background:transparent;border:0;color:var(--muted);font-size:11px;cursor:pointer}
 .attach-remove:hover{background:var(--c-5a2323);color:#ffb4a8}
+.lyrics{margin-top:8px;padding:8px 11px;border-radius:12px;background:var(--c-331a1a);border:1px solid var(--c-7a3535);max-width:100%}.lyrics summary{cursor:pointer;font-size:12px;font-weight:700;letter-spacing:.6px}.lyrics-body{margin-top:6px;white-space:pre-line;font-size:13px;line-height:1.5;max-height:260px;overflow:auto}
 .audio-card{display:flex;align-items:center;gap:9px;margin-top:8px;padding:8px 11px;border-radius:12px;background:var(--c-331a1a);border:1px solid var(--c-7a3535);max-width:100%}
 .audio-play{flex:0 0 34px;width:34px;height:34px;border-radius:50%;border:0;background:linear-gradient(135deg,var(--red),var(--pink));color:#fff;font-size:12px;display:grid;place-items:center;cursor:pointer;box-shadow:0 6px 16px var(--c-d6454555);padding:0}
 .audio-play:disabled{filter:grayscale(1);opacity:.6;cursor:default}
@@ -521,6 +522,21 @@ async function api(path,options){
 }
 const apiPost=(path,body)=>api(path,{method:'POST',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});
 const apiDelete=path=>api(path,{method:'DELETE'});
+function apiUpload(form,onProgress){
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest();
+    xhr.open('POST','/audio');
+    xhr.upload.onprogress=e=>{if(e.lengthComputable&&onProgress)onProgress(Math.min(100,Math.round(e.loaded*100/e.total)))};
+    xhr.onload=()=>{
+      let data={};try{data=JSON.parse(xhr.responseText)}catch(e){}
+      if(xhr.status>=200&&xhr.status<300){resolve(data);return}
+      const err=new Error(data.detail||('Ошибка сервера: '+xhr.status));err.status=xhr.status;reject(err);
+    };
+    xhr.onerror=()=>reject(new Error('Нет связи с сервером'));
+    xhr.onabort=()=>reject(new Error('Загрузка отменена'));
+    xhr.send(form);
+  });
+}
 
 /* ---------------- Состояние страницы (правда — на сервере) ---------------- */
 let chats=[];                                   // [{chat_id,title}] — список с сервера
@@ -529,6 +545,11 @@ let chatSelectionVersion=0;
 const histories=new Map();                      // chat_id -> [{role,text,songs,actions,audioId,audioTitle}]
 const queues=new Map();                         // chat_id -> {entries:[], position: индекс или null}
 const pending={};                               // chat_id -> true, пока идёт запрос
+const jobs={};                                  // chat_id -> активная задача правки (job_id, request_id)
+const liveWaits={};                             // chat_id -> true, пока ждём обычный ответ /turns
+const versionStates=new Map();                  // chat_id -> {versions, active_version_id}
+const editedIds=new Set();                      // audio_id с result_kind === "edited"
+const lastOperations={};                        // chat_id -> операция последнего плана
 const notes=new Map();                          // audio_id -> пояснение последнего ответа
 let localTitles={};                             // переименования — только для списка слева
 let savedIds=new Set();                         // «Сохранить» — по audio_id
@@ -546,11 +567,186 @@ function formatDuration(sec){if(!Number.isFinite(sec)||sec<0)return null;const m
 function songLabel(song){return (song.title||'Без названия')+(song.artists&&song.artists.length?' — '+song.artists.join(', '):'')}
 
 function notify(t){const el=$('#toast');el.textContent=t;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),2300)}
-function setStatus(state,label){dj.classList.remove('mixing','thinking','ready');if(['mixing','thinking','ready'].includes(state))dj.classList.add(state);statusEl.textContent='● '+label}
+const STATUS_STATES=['mixing','thinking','ready','editing'];
+function setStatus(state,label){dj.classList.remove(...STATUS_STATES);if(STATUS_STATES.includes(state))dj.classList.add(state);statusEl.textContent='● '+label}
 function refreshStatus(){
-  if(pending[activeChatId])setStatus('thinking','Думаю...');
+  if(jobs[activeChatId]||liveWaits[activeChatId])setStatus('editing','Идёт правка...');
+  else if(pending[activeChatId])setStatus('thinking','Думаю...');
   else if(currentEntry())setStatus('ready','Песня готова');
-  else{dj.classList.remove('mixing','thinking','ready');statusEl.textContent=''}
+  else{dj.classList.remove(...STATUS_STATES);statusEl.textContent=''}
+}
+
+/* ---------------- Живая строка ожидания, задачи и версии (скриптовые стили) ---------------- */
+(function(){
+  const st=document.createElement('style');st.id='pk-ui-styles';
+  st.textContent='.pk-live .bubble{display:flex;align-items:center;gap:8px;min-height:44px;max-width:92%;background:linear-gradient(115deg,#4a1d22,#8a3f2b 50%,#c9793a);background-size:260% 260%;animation:pk-gradient 7.5s ease-in-out infinite;border:1px solid #9a4b3c;color:#fff2e6}'+
+    '.pk-live .pk-text{display:inline-block;transition:opacity .35s,transform .35s}'+
+    '.pk-live .pk-text.pk-fade{opacity:0;transform:translateY(-5px)}'+
+    '.pk-dot{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:#ffd0a0;box-shadow:0 0 8px #ffb06a;animation:pk-breathe 1.6s ease-in-out infinite}'+
+    '.pk-timer{opacity:.88;white-space:nowrap}'+
+    '.pk-cancel{margin-left:auto;background:rgba(0,0,0,.22);border:1px solid rgba(255,220,190,.4);color:#ffe6d4;border-radius:8px;padding:3px 7px;font-size:10px;white-space:nowrap}'+
+    '.pk-cancel:hover{background:rgba(0,0,0,.38)}'+
+    '@keyframes pk-breathe{0%,100%{transform:scale(.75);opacity:.5}50%{transform:scale(1.15);opacity:1}}'+
+    '@keyframes pk-gradient{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}'+
+    '.pk-retry{margin-top:6px;background:var(--c-4d2323);border:1px solid var(--c-7a3535);color:var(--c-fff0e8);border-radius:8px;padding:4px 10px;font-size:11px;display:block}'+
+    '.pk-retry:hover{background:var(--c-6b2f2f)}'+
+    '.pk-versions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:0 0 10px;padding:6px 8px;border-radius:10px;background:var(--c-2a1414);border:1px solid var(--c-5e2b2b)}'+
+    '.pk-versions-label{font-size:9px;letter-spacing:1px;font-weight:800;color:var(--c-b99a86);margin-right:2px}'+
+    '.pk-ver-btn{font-size:10px;padding:4px 8px;border-radius:7px;border:1px solid var(--c-5e2b2b);background:var(--c-3a1f1f);color:var(--c-e2c3ad)}'+
+    '.pk-ver-btn.active{background:linear-gradient(120deg,var(--c-d94a3f),var(--c-9f342e));color:#fff;border-color:var(--c-f18a75)}'+
+    '.pk-edited{font:800 9px "DM Sans",sans-serif;letter-spacing:1.2px;padding:3px 7px;border-radius:6px;background:linear-gradient(120deg,var(--c-d94a3f),var(--c-ff9a54));color:#fff;white-space:nowrap}'+
+    '@media(prefers-reduced-motion:reduce){.pk-live .bubble,.pk-live .pk-text{animation:none!important;transition:none!important}.pk-dot{animation:none!important;opacity:1;transform:none}}';
+  document.head.appendChild(st);
+})();
+const LiveLine=(function(){
+  const PHRASES={
+    searching:['Нюхаю винилы, сверяю исполнителей…','Перебираю пластинки — скоро найдём ту самую'],
+    preparing:['Подготавливаю песню…','Слушаю начало, чтобы всё было на месте'],
+    editing:['Меняю песню…','Кручу ручки, меняю настроение трека…'],
+    mixing:['Ищу точку, где они подружатся','Подбираю момент, чтобы перейти незаметно'],
+    uploading:['Ставлю вашу запись в очередь на пульт'],
+    long:['…песня ещё обрабатывается','…терпение — главный ингредиент микса','…продолжаем, страница не зависла']
+  };
+  let el=null,rotateTimer=null,tickTimer=null,state=null;
+  function looksLikeEdit(t){return /измени|поменя|сделай|добавь|убери|ускор|замедл|бас|стиль|версию|кавер|ремикс|переделай|веселее|грустнее|энергичнее|тише|громче/i.test(t||'')}
+  function normalize(phase,operation,text){
+    const p=String(phase||'').toLowerCase(),o=String(operation||'').toLowerCase();
+    if(PHRASES[p])return p;
+    if(p.includes('search'))return 'searching';
+    if(p.includes('prepar'))return 'preparing';
+    if(p.includes('mix'))return 'mixing';
+    if(p.includes('upload'))return 'uploading';
+    if(p.includes('edit')||p.includes('cover'))return 'editing';
+    if(o.includes('mix'))return 'mixing';
+    if(o.includes('cover')||o.includes('edit')||o.includes('restyle'))return 'editing';
+    if(o.includes('search'))return 'searching';
+    return looksLikeEdit(text)?'editing':'searching';
+  }
+  function fmtElapsed(ms){const s=Math.max(0,Math.floor(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+  function elapsed(){return Date.now()-state.startedAt+(state.offsetMs||0)}
+  function isLong(){return elapsed()>=30000}
+  function drawPhrase(){
+    if(!el||!state)return;
+    const key=isLong()?'long':state.phase;
+    const list=PHRASES[key]||PHRASES.editing;
+    const phrase=list[state.index%list.length];
+    const t=el.querySelector('.pk-text');
+    if(t.textContent===phrase)return;
+    t.classList.add('pk-fade');
+    setTimeout(()=>{if(el&&state){t.textContent=phrase;t.classList.remove('pk-fade')}},170);
+  }
+  function drawTimer(){
+    if(!el||!state)return;
+    const span=el.querySelector('.pk-timer'),e=elapsed();
+    span.textContent=e>=30000?' · уже '+fmtElapsed(e):'';
+  }
+  function build(){
+    const row=document.createElement('div');row.className='msg bot pk-live';
+    const dot=document.createElement('div');dot.className='bot-dot';
+    dot.innerHTML='<img class="bot-img" alt="" src="'+(document.documentElement.dataset.theme==='night'?$('#dj').dataset.nightBot:$('#dj').dataset.dayBot)+'" data-night-src="'+$('#dj').dataset.nightBot+'">';
+    const bubble=document.createElement('div');bubble.className='bubble';
+    const pulse=document.createElement('span');pulse.className='pk-dot';pulse.setAttribute('aria-hidden','true');
+    const text=document.createElement('span');text.className='pk-text';
+    const timer=document.createElement('span');timer.className='pk-timer';
+    bubble.append(pulse,text,timer);
+    if(state.jobId){
+      const cancel=document.createElement('button');cancel.type='button';cancel.className='pk-cancel';cancel.textContent='Отменить ожидание';
+      cancel.addEventListener('click',()=>cancelJob(state.chatId));bubble.append(cancel);
+    }
+    row.append(dot,bubble);
+    return row;
+  }
+  function mount(){
+    if(!state||state.chatId!==activeChatId){if(el)el.remove();return}
+    if(!el)el=build();
+    const lastUser=[...messages.querySelectorAll('.msg.user')].pop();
+    if(lastUser)lastUser.after(el);else messages.append(el);
+    drawPhrase();drawTimer();
+    messages.scrollTop=messages.scrollHeight;
+  }
+  function stop(chatId){
+    if(chatId&&(!state||state.chatId!==chatId))return;
+    clearInterval(rotateTimer);clearInterval(tickTimer);rotateTimer=tickTimer=null;
+    if(el)el.remove();el=null;state=null;
+  }
+  return{
+    start(chatId,opts){
+      stop();
+      opts=opts||{};
+      state={chatId,phase:normalize(opts.phase,opts.operation,opts.message),jobId:opts.jobId||null,index:0,startedAt:Date.now(),offsetMs:opts.offsetMs||0,long:false};
+      rotateTimer=setInterval(()=>{if(!state)return;const nowLong=isLong();if(nowLong!==state.long){state.long=nowLong;state.index=0}state.index++;drawPhrase()},10000);
+      tickTimer=setInterval(()=>{if(!state)return;const nowLong=isLong();if(nowLong!==state.long){state.long=nowLong;state.index=0;drawPhrase()}drawTimer()},1000);
+      mount();
+    },
+    updatePhase(phase,operation){
+      if(!state)return;
+      const next=normalize(phase,operation);
+      if(next!==state.phase){state.phase=next;state.index=0;state.long=false;drawPhrase()}
+    },
+    render(){if(state)mount()},
+    stop,
+    active(){return !!state}
+  };
+})();
+function appendLostJobMessage(chatId){
+  let items=histories.get(chatId);if(!items){items=[];histories.set(chatId,items)}
+  items.push({role:'bot',text:'Правка не завершена. Песня не изменена.'});
+  if(chatId===activeChatId)renderMessages();
+}
+function cancelJob(chatId){
+  const info=jobs[chatId];if(!info)return;
+  info.cancelled=true;delete jobs[chatId];LiveLine.stop();
+  setPending(chatId,false);appendLostJobMessage(chatId);refreshStatus();
+}
+function finishJobLost(chatId,info){
+  if(info.cancelled||jobs[chatId]!==info)return;
+  delete jobs[chatId];LiveLine.stop();
+  appendLostJobMessage(chatId);setPending(chatId,false);setStatus('ready','Ошибка');
+}
+function finishJob(chatId,info,result){
+  if(info.cancelled||jobs[chatId]!==info)return;
+  delete jobs[chatId];LiveLine.stop();
+  if(result&&result.request_id&&info.requestId&&result.request_id!==info.requestId)return;
+  applyResponse(chatId,result);
+  setPending(chatId,false);
+  setStatus('ready',result.kind==='error'?'Ошибка':'Ответ готов');
+}
+function startJob(chatId,info){
+  const jobInfo={jobId:info.job_id,requestId:info.request_id,phase:info.phase,operation:info.plan&&info.plan.operation,
+    offsetMs:info.elapsed_ms||0,cancelled:false};
+  jobs[chatId]=jobInfo;
+  setPending(chatId,true);
+  LiveLine.start(chatId,{phase:info.phase,operation:jobInfo.operation,message:info.message,offsetMs:jobInfo.offsetMs,jobId:jobInfo.jobId});
+  setStatus('editing','Идёт правка...');
+  pollJob(chatId,jobInfo);
+}
+async function pollJob(chatId,info){
+  const DONE=['done','ready','completed','succeeded'],FAILED=['failed','error'],RUNNING=['','running','pending','queued','in_progress','editing','processing','searching','preparing'];
+  while(!info.cancelled&&jobs[chatId]===info){
+    await new Promise(r=>setTimeout(r,2000));
+    if(info.cancelled||jobs[chatId]!==info)return;
+    let job;
+    try{job=await api('/jobs/'+encodeURIComponent(info.jobId))}
+    catch(e){if(!info.cancelled&&jobs[chatId]===info)finishJobLost(chatId,info);return}
+    if(info.cancelled||jobs[chatId]!==info)return;
+    if(job.phase||job.plan)LiveLine.updatePhase(job.phase,job.plan&&job.plan.operation);
+    const status=String(job.status||'').toLowerCase();
+    const hasResult=job.result&&typeof job.result==='object'&&job.result.kind;
+    if(DONE.includes(status)||(hasResult&&RUNNING.includes(status))){
+      const raw=job.result&&typeof job.result==='object'?job.result:job;
+      finishJob(chatId,info,Object.assign(raw.kind?{}:{kind:'ready'},raw));return;
+    }
+    if(FAILED.includes(status)){
+      const result=hasResult?job.result:{kind:'error',message:job.message||'Не удалось изменить песню. Попробуйте другую правку.',error_code:job.error_code};
+      finishJob(chatId,info,result);return;
+    }
+  }
+}
+function resumeJob(chatId,job){
+  if(!job||!job.job_id||jobs[chatId])return;
+  const status=String(job.status||'').toLowerCase();
+  if(['done','ready','completed','succeeded','failed','error'].includes(status))return;
+  startJob(chatId,job);
 }
 
 /* ---------------- Плеер: настоящий звук и очередь своего чата ---------------- */
@@ -592,6 +788,65 @@ function setQueueChrome(){
   if(kicker)kicker.textContent=q.position!=null?'ОЧЕРЕДЬ · '+(q.position+1)+' ИЗ '+q.entries.length:'ВАШ СОБСТВЕННЫЙ МИКС';
   $('#prevTrackBtn').disabled=!(q.position!=null&&q.position>0);
   $('#nextTrackBtn').disabled=!(q.position!=null&&q.position<q.entries.length-1);
+  syncEditedBadge();renderVersions();
+}
+function syncEditedBadge(){
+  const head=$('#result .player-heading');if(!head)return;
+  const e=currentEntry();let badge=head.querySelector('.pk-edited');
+  if(e&&editedIds.has(e.audio_id)){
+    if(!badge){badge=document.createElement('span');badge.className='pk-edited';badge.textContent='НОВАЯ ВЕРСИЯ';const kicker=head.querySelector('.player-kicker');if(kicker)kicker.after(badge);else head.append(badge)}
+  }else if(badge)badge.remove();
+}
+function normalizeVersions(raw){
+  if(!Array.isArray(raw))return null;
+  return raw.map((v,i)=>{
+    if(typeof v==='string')return{audio_id:v,label:i===0?'Оригинал':'Версия '+i};
+    if(!v||typeof v!=='object')return null;
+    const id=v.audio_id||v.id||v.result_audio_id;if(!id)return null;
+    const num=Number.isFinite(v.version)?v.version:(Number.isFinite(v.number)?v.number:i);
+    return{audio_id:id,label:num===0?'Оригинал':(v.label||('Версия '+num)),title:v.title||null,duration_ms:v.duration_ms,result_kind:v.result_kind};
+  }).filter(Boolean);
+}
+function rememberVersions(chatId,res){
+  if(!res||!Array.isArray(res.versions)||!Object.prototype.hasOwnProperty.call(res,'active_version_id'))return;
+  versionStates.set(chatId,{versions:normalizeVersions(res.versions),active_version_id:res.active_version_id});
+  if(res.versions.some(v=>v&&v.result_kind==='edited'&&(v.audio_id||v.id)))editedIds.add(
+    res.versions.find(v=>v&&v.result_kind==='edited'&&(v.audio_id||v.id)).audio_id);
+}
+function renderVersions(){
+  const holder=$('#result');if(!holder)return;
+  const vs=versionStates.get(playerChatId||activeChatId);
+  let bar=holder.querySelector('.pk-versions');
+  if(!vs||!Array.isArray(vs.versions)||vs.versions.length<2){if(bar)bar.remove();return}
+  if(!bar){bar=document.createElement('div');bar.className='pk-versions';const head=holder.querySelector('.player-heading');if(head)head.after(bar);else holder.prepend(bar)}
+  bar.replaceChildren();
+  const lab=document.createElement('span');lab.className='pk-versions-label';lab.textContent='ВЕРСИИ';bar.append(lab);
+  vs.versions.forEach(v=>{
+    const b=document.createElement('button');b.type='button';
+    b.className='pk-ver-btn'+(String(v.audio_id)===String(vs.active_version_id)?' active':'');
+    b.textContent=v.label;b.title=v.title||v.label;
+    b.addEventListener('click',()=>switchVersion(v));bar.append(b);
+  });
+}
+function switchVersion(v){
+  const chatId=playerChatId||activeChatId,vs=versionStates.get(chatId);if(!vs)return;
+  const wasPlaying=playing,sec=audio.currentTime;
+  const q=queues.get(chatId),idx=q?q.entries.findIndex(e=>e.audio_id===v.audio_id):-1;
+  playerChatId=chatId;
+  const entry=idx>=0?q.entries[idx]:{audio_id:v.audio_id,title:v.title||v.label,artist:null,duration_ms:v.duration_ms};
+  if(idx>=0)q.position=idx;
+  ensurePlayerShown();
+  audio.src='/audio/'+encodeURIComponent(v.audio_id);
+  $('#trackName').textContent=entry.title+(entry.artist?' — '+entry.artist:'');
+  $('#trackDesc').textContent=notes.get(v.audio_id)||'';
+  vs.active_version_id=v.audio_id;
+  setQueueChrome();syncSaveButton();syncChips();
+  const apply=()=>{
+    try{if(sec>0&&Number.isFinite(audio.duration))audio.currentTime=Math.min(sec,audio.duration)}catch(e){}
+    updateSeek();setPlaying(wasPlaying);
+  };
+  if(audio.readyState>=1)apply();else audio.addEventListener('loadedmetadata',apply,{once:true});
+  renderVersions();
 }
 function loadEntry(entry,{paused=true}={}){
   if(!entry)return;
@@ -638,8 +893,26 @@ function messageRow(item,who){
     b.append(chip);
   }
   if(who==='bot'&&item.audioCard)b.append(buildAudioCard(item.audioCard));
+  if(who==='bot'&&item.lyrics){
+    const box=document.createElement('details');box.className='lyrics';box.open=true;
+    const cap=document.createElement('summary');cap.textContent='Текст песни';
+    const body=document.createElement('div');body.className='lyrics-body';body.textContent=item.lyrics;
+    box.append(cap,body);b.append(box);
+  }
+  if(who==='bot'&&item.coverRequest){
+    const box=document.createElement('details');box.className='lyrics';
+    const cap=document.createElement('summary');cap.textContent='Запрос ACE Step';
+    const body=document.createElement('pre');body.className='lyrics-body';
+    body.textContent=JSON.stringify(item.coverRequest,null,2);
+    box.append(cap,body);b.append(box);
+  }
   if(who==='bot'&&item.songs&&item.songs.length)b.append(buildSongList(item.songs,'Предложенные песни'));
   if(who==='bot'&&item.actions&&item.actions.length)b.append(buildSongList(item.actions,'Подтверждение'));
+  if(who==='bot'&&item.retryText){
+    const retry=document.createElement('button');retry.type='button';retry.className='pk-retry';retry.textContent='Повторить';
+    retry.addEventListener('click',()=>sendTurn(item.retryText));
+    b.append(retry);
+  }
   row.append(b);return row;
 }
 function buildAudioCard(entry){
@@ -680,7 +953,7 @@ function renderMessages(){
   messages.replaceChildren();
   messages.append(messageRow({text:GREETING},'bot'));
   items.forEach(item=>messages.append(messageRow(item,item.role)));
-  messages.scrollTop=messages.scrollHeight;syncChips();
+  messages.scrollTop=messages.scrollHeight;syncChips();LiveLine.render();
 }
 
 /* ---------------- Ответ сервера → строки чата ---------------- */
@@ -699,10 +972,19 @@ function rememberQueue(chatId,res){
   if(res.result_note&&res.result_audio_id)notes.set(res.result_audio_id,res.result_note);
 }
 function applyResponse(chatId,res){
+  res=res||{};
   let items=histories.get(chatId);if(!items){items=[];histories.set(chatId,items)}
   rememberQueue(chatId,res);
+  rememberVersions(chatId,res);
+  if(res.result_kind==='edited'&&res.result_audio_id)editedIds.add(res.result_audio_id);
+  if(res.plan&&res.plan.operation)lastOperations[chatId]=res.plan.operation;
   const item={role:'bot',text:res.message||''};
-  if(res.kind==='ask'){
+  if(res.kind==='error'){
+    if(res.error_code){
+      const last=[...items].reverse().find(x=>x.role==='user');
+      if(last)item.retryText=last.text;
+    }
+  }else if(res.kind==='ask'){
     if(res.ask_kind!=='interval'&&Array.isArray(res.options)&&res.options.length)item.songs=optionsToSongs(res.options);
   }else if(res.kind==='confirm'){
     const plan=res.plan||{};
@@ -711,6 +993,10 @@ function applyResponse(chatId,res){
   }else if(res.kind==='ready'){
     if(res.result_audio_id){item.audioId=res.result_audio_id;item.audioTitle=res.source_title||'Песня'}
     else if(res.result_note)item.text=res.message+' '+res.result_note;
+    if(res.lyrics)item.lyrics=res.lyrics;
+    if(res.cover_request)item.coverRequest=res.cover_request;
+    if(res.cover_request&&res.result_note)item.text+=' '+res.result_note;
+    else if(res.lyrics_note)item.text+=' '+res.lyrics_note;
   }
   items.push(item);
   if(chatId!==activeChatId){renderChatList();return}
@@ -724,7 +1010,7 @@ function applyResponse(chatId,res){
     else{audio.src='/audio/'+encodeURIComponent(res.result_audio_id);$('#trackName').textContent=item.audioTitle;$('#trackDesc').textContent=notes.get(res.result_audio_id)||'';setQueueChrome()}
     setPlaying(false);syncSaveButton();
     notify('Песня готова: '+item.audioTitle);
-  }
+  }else syncEditedBadge();
 }
 function historyFromState(state){
   const items=[];
@@ -735,6 +1021,15 @@ function historyFromState(state){
       const item={role:'bot',text:ev.message||''};
       if(ev.result_audio_id){item.audioId=ev.result_audio_id;item.audioTitle=ev.source_title||'Песня';if(ev.result_note)notes.set(ev.result_audio_id,ev.result_note)}
       else if(ev.result_note)item.text=ev.message+' '+ev.result_note;
+      if(ev.lyrics)item.lyrics=ev.lyrics;
+      if(ev.cover_request)item.coverRequest=ev.cover_request;
+      if(ev.cover_request&&ev.result_note)item.text+=' '+ev.result_note;
+      else if(ev.lyrics_note)item.text+=' '+ev.lyrics_note;
+      if(ev.result_kind==='edited'&&ev.result_audio_id)editedIds.add(ev.result_audio_id);
+      if(ev.kind==='error'&&ev.error_code){
+        const last=[...items].reverse().find(x=>x.role==='user');
+        if(last)item.retryText=last.text;
+      }
       items.push(item);
     }
   });
@@ -745,26 +1040,69 @@ function historyFromState(state){
 function setPending(id,on){if(on)pending[id]=true;else delete pending[id];renderChatList();refreshStatus()}
 async function sendTurn(text){
   text=(text||'').trim();
-  const file=typeof Attach!=='undefined'?Attach.take():null;
-  if(!text&&!file)return;
-  if(pending[activeChatId]){if(file)Attach.set(file);if(text)$('#prompt').value=text;notify('Диджей ещё отвечает. Повторите попытку.');return}
-  if(!activeChatId){try{await createChat()}catch(e){notify('Не удалось создать чат: '+e.message);if(file)Attach.set(file);return}}
-  const chatId=activeChatId;
-  if(file){
-    const ok=await uploadFileData(file,'source',!text);
-    if(!ok){if(text)$('#prompt').value=text;return}
+  const entries=typeof Attach!=='undefined'?Attach.list():[];
+  if(!text&&!entries.length)return;
+  if(pending[activeChatId]){
+    if(text)$('#prompt').value=text;
+    notify('Диджей ещё отвечает. Повторите попытку.');
+    return;
+  }
+  if(entries.some(e=>e.state==='uploading')){
+    if(text)$('#prompt').value=text;
+    notify('Дождитесь окончания загрузки файлов.');
+    return;
+  }
+  if(entries.some(e=>e.state==='error')){
+    if(text)$('#prompt').value=text;
+    notify('Файл не принят: повторите загрузку или уберите файл.');
+    return;
+  }
+  if(!activeChatId){try{await createChat()}catch(e){notify('Не удалось создать чат: '+e.message);return}}
+  const chatId=activeChatId,selection=chatSelectionVersion;
+  const results=[];
+  if(entries.length){
+    setPending(chatId,true);setStatus('thinking','Загружаю файл...');
+    for(const entry of entries){
+      if(entry.state==='done'&&entry.result){results.push(entry.result);continue}
+      Attach.update(entry,{state:'uploading',progress:0,error:''});
+      const res=await uploadFileData(entry.file,results.length===0?'source':'reference',false,entry);
+      if(!res||chatId!==activeChatId||selection!==chatSelectionVersion){setPending(chatId,false);return}
+      entry.result=res;Attach.update(entry,{state:'done',progress:100});results.push(res);
+    }
+    setPending(chatId,false);
+    if(chatId!==activeChatId||selection!==chatSelectionVersion)return;
+    Attach.clear();
+    let items=histories.get(chatId);if(!items){items=[];histories.set(chatId,items)}
+    items.push({role:'bot',text:results.length>1
+      ?'Принял! Теперь работаю с «'+results[0].title+'», вторая песня — «'+results[1].title+'»'
+      :'Принял! Теперь работаю с «'+results[0].title+'». 🎧 Напиши, что с ней сделать, или найди другую песню.'});
+    if(chatId===activeChatId){
+      renderMessages();
+      if(results.length>1){
+        const q=queues.get(chatId);
+        const idx=q?q.entries.findIndex(e=>e.audio_id===results[0].audio_id):-1;
+        if(idx>=0){q.position=idx;loadEntry(q.entries[idx]);setPlaying(false);setQueueChrome()}
+      }
+    }
     if(!text)return;
   }
   let items=histories.get(chatId);if(!items){items=[];histories.set(chatId,items)}
   items.push({role:'user',text:text});
   $('#prompt').value='';
   if(chatId===activeChatId)renderMessages();
-  setPending(chatId,true);setStatus('thinking','Думаю...');
+  setPending(chatId,true);
+  liveWaits[chatId]=true;
+  LiveLine.start(chatId,{operation:lastOperations[chatId],message:text});
+  setStatus('editing','Идёт правка...');
   try{
     const res=await apiPost('/turns',{message:text,chat_id:chatId});
+    delete liveWaits[chatId];
+    if(res&&res.kind==='editing'&&res.job_id){startJob(chatId,Object.assign({message:text},res));return}
+    LiveLine.stop(chatId);
     applyResponse(chatId,res);
-    setStatus('ready',res.kind==='error'?'Ошибка':'Ответ готов');
+    setStatus('ready',res&&res.kind==='error'?'Ошибка':'Ответ готов');
   }catch(e){
+    delete liveWaits[chatId];LiveLine.stop(chatId);
     if(e.status===404){
       chats=chats.filter(c=>c.chat_id!==chatId);
       await createChat('Чат был удалён. Начат новый чат.');
@@ -778,21 +1116,20 @@ async function sendTurn(text){
 }
 function sendPrompt(text){return sendTurn(text)}
 
-async function uploadFileData(file,role,reply){
+async function uploadFileData(file,role,reply,entry){
   if(!file)return false;
-  if(pending[activeChatId]){notify('Дождитесь ответа диджея.');return false}
   if(!activeChatId){try{await createChat()}catch(e){notify('Не удалось создать чат: '+e.message);return false}}
   const chatId=activeChatId;
   let items=histories.get(chatId);if(!items){items=[];histories.set(chatId,items)}
   const row={role:'bot',text:'Файл загружается...'};items.push(row);
   if(chatId===activeChatId)renderMessages();
-  setPending(chatId,true);setStatus('thinking','Загружаю файл...');
+  setStatus('thinking','Загружаю файл...');
   try{
     const form=new FormData();
     form.append('file',file);
     form.append('role',role||'source');
     form.append('chat_id',chatId);
-    const res=await api('/audio',{method:'POST',body:form});
+    const res=await apiUpload(form,p=>{if(entry)Attach.update(entry,{progress:p})});
     rememberQueue(chatId,res);
     row.text='';row.audioCard={audio_id:res.audio_id,title:res.title,duration_ms:res.duration_ms};
     if(reply)items.push({role:'bot',text:'Принял! Теперь работаю с «'+res.title+'». 🎧 Напиши, что с ней сделать, или найди другую песню.'});
@@ -805,12 +1142,11 @@ async function uploadFileData(file,role,reply){
       if(idx>=0&&q.entries[idx]){q.position=idx;loadEntry(q.entries[idx])}
       setPlaying(false);setQueueChrome();syncSaveButton();
     }
-    setPending(chatId,false);
-    return true;
+    return res;
   }catch(e){
-    row.text='Файл не принят: '+e.message+'. Попробуйте другой файл.';
+    row.text='Файл не принят: '+e.message.replace(/\.$/,'')+'. Попробуйте другой файл.';
+    if(entry)Attach.update(entry,{state:'error',error:e.message});
     if(chatId===activeChatId)renderMessages();
-    setPending(chatId,false);
     return false;
   }
 }
@@ -843,6 +1179,7 @@ async function selectChat(id){
   activeChatId=id;try{localStorage.setItem('mixdj-active-chat',id)}catch(e){}
   if(typeof Drawer!=='undefined')Drawer.close();
   resetPlayer();playerChatId=null;
+  if(typeof Attach!=='undefined')Attach.clear();
   $('#prompt').value='';
   renderChatList();
   try{
@@ -850,6 +1187,9 @@ async function selectChat(id){
       const state=await api('/chats/'+id);
       histories.set(id,historyFromState(state));
       queues.set(id,{entries:Array.isArray(state.queue)?state.queue:[],position:state.queue_position!=null?state.queue_position-1:null});
+      if(Object.prototype.hasOwnProperty.call(state,'versions')&&Object.prototype.hasOwnProperty.call(state,'active_version_id'))rememberVersions(id,state);
+      else versionStates.delete(id);
+      resumeJob(id,state.job);
     }
   }catch(e){
     if(selection!==chatSelectionVersion)return;
@@ -867,12 +1207,13 @@ async function createChat(notifyText){
   const selection=++chatSelectionVersion;
   const data=await apiPost('/chats');
   chats.unshift({chat_id:data.chat_id,title:'Новый чат'});
-  histories.set(data.chat_id,[]);queues.set(data.chat_id,{entries:[],position:null});
+  histories.set(data.chat_id,[]);queues.set(data.chat_id,{entries:[],position:null});versionStates.delete(data.chat_id);
   if(selection!==chatSelectionVersion){renderChatList();return}
   activeChatId=data.chat_id;try{localStorage.setItem('mixdj-active-chat',data.chat_id)}catch(e){}
   if(typeof Drawer!=='undefined')Drawer.close();
   playerChatId=null;
   renderMessages();renderChatList();refreshStatus();resetPlayer();
+  if(typeof Attach!=='undefined')Attach.clear();
   $('#prompt').value='';
   if(matchMedia('(pointer:fine)').matches)$('#prompt').focus();
   notify(notifyText||'Новый чат открыт');
@@ -1118,20 +1459,84 @@ const Help=(function(){
 })();
 const Attach=(function(){
   const btn=document.getElementById('attachBtn'),input=document.getElementById('audioFile'),chip=document.getElementById('attachChip');
-  if(!btn||!input||!chip)return{take(){return null},set(){}};      // страховка, если разметки нет
-  const nameEl=chip.querySelector('.attach-name'),sizeEl=chip.querySelector('.attach-size'),rm=chip.querySelector('.attach-remove');
-  let cur=null;
-  function show(f){
-    cur=f||null;
-    if(f){nameEl.textContent=f.name;nameEl.title=f.name;sizeEl.textContent=fmtSize(f.size);chip.hidden=false}
-    else chip.hidden=true;
+  if(!btn||!input||!chip)return{addFiles(){},list(){return []},update(){},remove(){},clear(){},take(){return null},set(){}};
+  input.multiple=true;
+  const wrap=document.createElement('div');
+  wrap.style.cssText='position:absolute;bottom:calc(100% + 8px);left:0;max-width:100%;display:flex;flex-direction:column;gap:6px;z-index:30';
+  chip.parentNode.insertBefore(wrap,chip);
+  chip.hidden=true;                                                // прежняя одиночная чип-разметка остаётся в макете, но не используется
+  const allowed=/\.(mp3|wav|ogg|m4a|flac|aac)$/i;
+  const entries=[];
+
+  function makeChip(entry){
+    const c=document.createElement('div');
+    c.className='attach-chip';
+    c.style.cssText='position:static;flex-wrap:wrap;max-width:min(440px,calc(100vw - 32px))';
+    const ic=document.createElement('span');ic.className='attach-ic';ic.setAttribute('aria-hidden','true');ic.textContent='♪';
+    const roleEl=document.createElement('span');roleEl.style.cssText='font-size:10px;font-weight:800;letter-spacing:.4px;padding:2px 6px;border-radius:6px;background:var(--c-5e2b2b);color:var(--c-fff0e8);flex:0 0 auto';
+    const nameEl=document.createElement('span');nameEl.className='attach-name';
+    const sizeEl=document.createElement('span');sizeEl.className='attach-size';
+    const rm=document.createElement('button');rm.type='button';rm.className='attach-remove';rm.setAttribute('aria-label','Убрать файл');rm.textContent='✕';
+    const bar=document.createElement('div');bar.style.cssText='flex:1 0 100%;height:3px;border-radius:3px;background:var(--c-5a2323);overflow:hidden';
+    const fill=document.createElement('i');fill.style.cssText='display:block;height:100%;width:0;background:linear-gradient(90deg,var(--red),var(--pink));transition:width .15s';bar.append(fill);
+    const errRow=document.createElement('div');errRow.style.cssText='flex:1 0 100%;display:flex;align-items:center;gap:8px;font-size:11px;color:#ffb4a8';
+    const errText=document.createElement('span');
+    const retry=document.createElement('button');retry.type='button';retry.textContent='Повторить';
+    retry.style.cssText='border:1px solid var(--c-7a3535);background:var(--c-3c1e1e);color:var(--c-fff0e8);border-radius:7px;padding:2px 8px;font-size:11px;cursor:pointer';
+    errRow.append(errText,retry);
+    c.append(ic,roleEl,nameEl,sizeEl,rm,bar,errRow);
+    rm.addEventListener('click',()=>remove(entry));
+    retry.addEventListener('click',()=>{
+      entry.state='idle';entry.error='';entry.result=null;paint(entry);
+      if(typeof sendTurn==='function')sendTurn($('#prompt').value);
+    });
+    wrap.append(c);
+    Object.assign(entry,{el:c,roleEl,nameEl,sizeEl,rm,bar,fill,errRow,errText,retry});
+  }
+  function paint(entry){
+    if(!entries.includes(entry))return;
+    if(!entry.el)makeChip(entry);
+    const idx=entries.indexOf(entry);
+    entry.roleEl.textContent=idx===0?'Основная':'Вторая';
+    entry.nameEl.textContent=entry.file.name;entry.nameEl.title=entry.file.name;
+    entry.sizeEl.textContent=entry.state==='uploading'?(entry.progress!=null?entry.progress+'%':'Загружаю...')
+      :(entry.state==='done'?'✓ ':'')+fmtSize(entry.file.size);
+    entry.rm.disabled=entry.state==='uploading';
+    entry.bar.style.display=entry.state==='uploading'?'block':'none';
+    entry.fill.style.width=(entry.state==='uploading'?(entry.progress||0):0)+'%';
+    entry.errRow.style.display=entry.state==='error'?'flex':'none';
+    if(entry.state==='error')entry.errText.textContent=entry.error||'Не удалось загрузить файл.';
+  }
+  function repaint(){entries.forEach(paint)}
+  function remove(entry){
+    const i=entries.indexOf(entry);if(i<0)return;
+    entries.splice(i,1);
+    if(entry.el)entry.el.remove();
+    repaint();                                                     // индексы сдвинулись: вторая становится основной
+  }
+  function addFiles(list){
+    const incoming=Array.from(list||[]);
+    if(!incoming.length)return;
+    if(entries.some(e=>e.state==='uploading')){notify('Дождитесь окончания загрузки файлов.');return}
+    for(const f of incoming){
+      if(entries.length>=2){notify('Можно прикрепить не больше двух файлов');break}
+      const isAudio=(f.type&&f.type.startsWith('audio/'))||allowed.test(f.name||'');
+      if(!isAudio){notify('Можно прикрепить только аудиофайл.');continue}
+      const entry={file:f,state:'idle',progress:0,error:'',result:null};
+      entries.push(entry);
+    }
+    repaint();
   }
   btn.addEventListener('click',()=>input.click());
-  input.addEventListener('change',()=>{show(input.files[0]||null);input.value=''});   // input.value='' — чтобы тот же файл можно выбрать повторно
-  if(rm)rm.addEventListener('click',()=>show(null));
+  input.addEventListener('change',()=>{addFiles(input.files);input.value=''});   // тот же файл можно выбрать повторно
   return{
-    take(){const f=cur;show(null);return f},                       // забрать файл для отправки
-    set(f){show(f)}                                                // вернуть/установить файл
+    addFiles,
+    list(){return entries.slice()},
+    update(entry,patch){Object.assign(entry,patch||{});paint(entry)},
+    remove,
+    clear(){while(entries.length){const e=entries.pop();if(e.el)e.el.remove()}repaint()},
+    take(){const e=entries[0];if(e)remove(e);return e?e.file:null},
+    set(f){addFiles(Array.isArray(f)?f:[f])}
   };
 })();
 const Drawer=(function(){

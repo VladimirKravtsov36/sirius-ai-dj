@@ -93,6 +93,9 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         def rate_limited_model(messages, info):
             raise ModelHTTPError(429, "test-model", {"detail": private_detail})
 
+        def missing_model(messages, info):
+            raise ModelHTTPError(404, "test-model", {"detail": private_detail})
+
         ready = {"output": {
             "action": "ready", "operation": "restyle_by_text",
             "source_query": "Группа крови", "caption": "Jazz arrangement",
@@ -103,6 +106,12 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         })
         cases = [
             ("model_rate_limit", FunctionModel(rate_limited_model), catalog),
+            ("model_not_found", FunctionModel(missing_model), catalog),
+            (
+                "model_declined",
+                FunctionModel(ScriptedModel([{"output": {"action": "error", "reason": private_detail}}])),
+                catalog,
+            ),
             ("track_search_error", FunctionModel(ScriptedModel([search_call, ready])), broken_search),
             ("track_search_error", FunctionModel(ScriptedModel([ready])), broken_search),
             ("audio_prepare_error", FunctionModel(ScriptedModel([ready])), catalog),
@@ -132,14 +141,19 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         model = FunctionModel(scripted)
 
         asked = await run_turn("Сделай Группу крови джазовой", self.context,
-                               model=model, search=catalog, resolve_audio=resolver)
+                               model=model, search=catalog, resolve_audio=resolver,
+                               lyrics=lambda track_id: "Текст песни")
         self.assertEqual(asked.ask_kind, AskKind.TRACK_CHOICE)
         self.assertEqual([option.track_id for option in asked.options], ["42:1", "42:2"])
         self.assertEqual(resolver.calls, [])
 
-        ready = await run_turn("2", self.context, model=model, search=catalog, resolve_audio=resolver)
+        ready = await run_turn("2", self.context, model=model, search=catalog, resolve_audio=resolver,
+                               lyrics=lambda track_id: "Текст песни")
         self.assertEqual(ready.kind, "ready")
         self.assertEqual(ready.plan.source_id, "src2")
+        self.assertEqual(ready.plan.lyrics, "Текст песни")
+        self.assertEqual(ready.plan.vocal_language, "ru")
+        self.assertEqual(ready.plan.duration_s, 200)
         self.assertEqual(catalog.calls, ["Кино — Группа крови"])
         self.assertEqual(scripted.calls, 1)
 
@@ -199,12 +213,14 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
             }},
         ])
 
+        lyrics = lambda track_id: "Текст песни"
         asked = await run_turn(
             "Сделай «Группу крови» в стиле «Du hast»",
             self.context,
             model=FunctionModel(model),
             search=catalog,
             resolve_audio=resolver,
+            lyrics=lyrics,
         )
         self.assertEqual(asked.kind, "ask")
         self.assertEqual(asked.ask_kind, AskKind.TRACK_CHOICE)
@@ -213,13 +229,16 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resolver.calls, [])
 
         ready = await run_turn(
-            "2", self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver
+            "2", self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+            lyrics=lyrics,
         )
         self.assertEqual(ready.kind, "ready")
         self.assertEqual(ready.plan.operation, Operation.RESTYLE_BY_REFERENCE)
         self.assertEqual(ready.plan.source_id, "src2")
         self.assertEqual(ready.plan.reference_id, "ref1")
         self.assertEqual(ready.plan.caption, "Aggressive industrial guitar riff and driving drums")
+        self.assertEqual(ready.plan.lyrics, "Текст песни")
+        self.assertEqual(ready.plan.duration_s, 200)
         self.assertEqual(self.context.selected["source"].track_id, "42:2")
         self.assertEqual(catalog.calls, ["Группа крови", "Du hast"])
         self.assertEqual({call[0] for call in resolver.calls}, {"42:2", "77:1"})
@@ -250,21 +269,29 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
             model=FunctionModel(model),
             search=catalog,
             resolve_audio=resolver,
+            lyrics=lambda track_id: "Текст песни",
         )
         self.assertEqual(result.kind, "ready")
         self.assertEqual(result.plan.source_id, "src2")
         self.assertEqual(result.plan.reference_id, "ref1")
+        self.assertEqual(result.plan.lyrics, "Текст песни")
         self.assertEqual(catalog.calls, [])
         self.assertEqual(resolver.calls, [])
         self.assertEqual(model.calls, 1)
 
-    async def test_3_repaint_needs_current_confirm_and_runs_plan_once(self):
+    async def test_3_repaint_becomes_whole_song_cover_without_confirmation(self):
         self.context.selected = {
             "source": TrackRef(
                 role="source", query="Группа крови", track_id="42:2", title="Группа крови",
                 artists=("Кино",), audio_id="src2", resolved_duration_ms=120_000,
             ),
         }
+        lyrics_calls = []
+
+        def lyrics(track_id):
+            lyrics_calls.append(track_id)
+            return "[00:01.00]Текст песни\n[00:05.00]Ещё строка"
+
         model = ScriptedModel([{"output": {
             "action": "ready",
             "operation": "repaint",
@@ -273,57 +300,51 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
             "end_s": 48,
         }}])
 
-        confirm = await run_turn(
+        ready = await run_turn(
             "С 32-й по 48-ю секунду добавь рифф",
             self.context, model=FunctionModel(model), search=FakeCatalog({}), resolve_audio=FakeResolver({}),
-        )
-        self.assertEqual(confirm.kind, "confirm")
-        self.assertRegex(confirm.message, r"32–48")
-        self.assertEqual((confirm.plan.start_s, confirm.plan.end_s), (32, 48))
-        plan_id = confirm.plan_id
-        self.assertIsNotNone(self.context.pending_plan)
-
-        wrong = await run_turn(
-            f"да, заменить {plan_id[:4]}ffff",
-            self.context, model=FunctionModel(model), search=FakeCatalog({}), resolve_audio=FakeResolver({}),
-        )
-        self.assertEqual(wrong.kind, "error")
-        self.assertIsNotNone(self.context.pending_plan)
-
-        ready = await run_turn(
-            "да, заменить",
-            self.context, model=FunctionModel(model), search=FakeCatalog({}), resolve_audio=FakeResolver({}),
+            lyrics=lyrics,
         )
         self.assertEqual(ready.kind, "ready")
-        self.assertEqual(ready.plan, confirm.plan)
+        self.assertEqual(ready.plan.operation, Operation.RESTYLE_BY_TEXT)
+        self.assertEqual(ready.plan.source_id, "src2")
+        self.assertEqual(ready.plan.caption, "Add a bright synthesizer riff")
+        self.assertEqual(ready.plan.lyrics, "Текст песни\nЕщё строка")
+        self.assertEqual(ready.plan.vocal_language, "ru")
+        self.assertEqual(ready.plan.duration_s, 120)
+        self.assertFalse(hasattr(ready.plan, "start_s"))
+        self.assertFalse(hasattr(ready.plan, "end_s"))
         self.assertIsNone(self.context.pending_plan)
+        self.assertEqual(lyrics_calls, ["42:2"])
 
         repeat = await run_turn(
-            f"да, заменить {plan_id}",
+            "да, заменить",
             self.context, model=FunctionModel(model), search=FakeCatalog({}), resolve_audio=FakeResolver({}),
+            lyrics=lyrics,
         )
         self.assertEqual(repeat.kind, "ask")
+        self.assertIsNone(repeat.plan)
         self.assertEqual(model.calls, 1)
 
-    async def test_4_missing_interval_asks_without_download_or_generation(self):
-        catalog = FakeCatalog({})
-        resolver = FakeResolver({})
+    async def test_4_missing_lyrics_still_gives_a_plan_without_lyrics(self):
+        catalog = FakeCatalog({
+            "Группа крови": [track("42:1", "Группа крови", ("Кино",), "Релиз 1")],
+        })
+        resolver = FakeResolver({"42:1": "src1"})
         model = ScriptedModel([{"output": {
-            "action": "ask",
-            "operation": "repaint",
-            "reason": "Уточните интервал в секундах для вставки риффа.",
-            "ask_options": ["Например, 32–48"],
+            "action": "ready",
+            "operation": "restyle_by_text",
+            "source_query": "Группа крови",
+            "caption": "Warm vintage keys",
         }}])
 
         result = await run_turn(
-            "Вставь рифф перед припевом",
+            "Сделай «Группу крови» теплее",
             self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+            lyrics=lambda track_id: None,
         )
-        self.assertEqual(result.kind, "ask")
-        self.assertEqual(result.ask_kind, AskKind.INTERVAL)
-        self.assertIsNone(result.plan)
-        self.assertEqual(catalog.calls, [])
-        self.assertEqual(resolver.calls, [])
+        self.assertEqual(result.kind, "ready", result)
+        self.assertIsNone(result.plan.lyrics)
         self.assertEqual(model.calls, 1)
 
     async def test_5_unavailable_reference_offers_replacement_or_upload(self):
@@ -349,6 +370,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         result = await run_turn(
             "В стиле «Du hast»",
             self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+            lyrics=lambda track_id: "Текст песни",
         )
         self.assertEqual(result.kind, "ask")
         self.assertEqual(result.ask_kind, AskKind.AUDIO_UNAVAILABLE)
@@ -379,6 +401,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         asked = await run_turn(
             "Сделай «Группу крови» теплее",
             self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+            lyrics=lambda track_id: "Текст песни",
         )
         self.assertEqual(asked.kind, "ask")
         self.assertEqual(asked.ask_kind, AskKind.TRACK_CHOICE)
@@ -393,9 +416,11 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
 
         ready = await run_turn(
             "1", self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+            lyrics=lambda track_id: "Текст песни",
         )
         self.assertEqual(ready.kind, "ready")
         self.assertEqual(ready.plan.source_id, "src1")
+        self.assertEqual(ready.plan.lyrics, "Текст песни")
         again = _option_from_ref(self.context.selected["source"], 1)
         self.assertIn("Кино — Группа крови (Live) | Релиз 1", again.label)
         self.assertEqual(again.label.count("(Live)"), 1)
@@ -432,12 +457,14 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         first = await run_turn(
             "Сделай «Группу крови» в стиле «Du hast»",
             self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+            lyrics=lambda track_id: "Текст песни",
         )
         self.assertEqual(first.kind, "ask")
         self.assertEqual([option.track_id for option in first.options], ["42:1", "42:2"])
 
         second = await run_turn(
             "2", self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+            lyrics=lambda track_id: "Текст песни",
         )
         self.assertEqual(second.kind, "ask")
         self.assertEqual(second.ask_kind, AskKind.TRACK_CHOICE)
@@ -448,10 +475,12 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
 
         ready = await run_turn(
             "1", self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+            lyrics=lambda track_id: "Текст песни",
         )
         self.assertEqual(ready.kind, "ready")
         self.assertEqual(ready.plan.source_id, "src2")
         self.assertEqual(ready.plan.reference_id, "ref1")
+        self.assertEqual(ready.plan.lyrics, "Текст песни")
         self.assertEqual(self.context.selected["source"].track_id, "42:2")
         self.assertEqual(self.context.selected["reference"].track_id, "77:1")
         self.assertEqual(catalog.calls, ["Группа крови", "Du hast"])
@@ -484,28 +513,34 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
                 "caption": "Soft piano texture",
             }},
         ])
+        lyrics = lambda track_id: "Текст песни"
 
-        confirm = await run_turn(
+        first = await run_turn(
             "С 32-й по 48-ю добавь рифф",
             self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+            lyrics=lyrics,
         )
-        self.assertEqual(confirm.kind, "confirm")
-        old_plan_id = confirm.plan_id
+        self.assertEqual(first.kind, "ready")
+        self.assertEqual(first.plan.operation, Operation.RESTYLE_BY_TEXT)
+        self.assertEqual(first.plan.source_id, "src1")
 
         changed = await run_turn(
             "Давай поменяем исходный трек",
             self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+            lyrics=lyrics,
         )
         self.assertEqual(changed.kind, "ready")
         self.assertEqual(changed.plan.operation, Operation.RESTYLE_BY_TEXT)
         self.assertEqual(changed.plan.source_id, "src9")
+        self.assertEqual(changed.plan.caption, "Soft piano texture")
         self.assertEqual(self.context.selected["source"].track_id, "42:9")
         self.assertIsNone(self.context.pending_plan)
         self.assertEqual(model.calls, 3)
 
         repeated = await run_turn(
-            f"да, заменить {old_plan_id}",
+            "да, заменить ab12cd34",
             self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+            lyrics=lyrics,
         )
         self.assertEqual(repeated.kind, "ask")
         self.assertIsNone(repeated.plan)

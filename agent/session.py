@@ -16,6 +16,7 @@ from .outputs import AgentDecision, AudioRef, PendingChoice, PendingPlan, TrackO
 
 SearchFn = Callable[[str], Sequence[TrackMatch]]
 ResolverFn = Callable[..., AudioRef]
+LyricsFn = Callable[[str], str | None]
 
 
 class ConversationContext(BaseModel):
@@ -31,11 +32,12 @@ class ConversationContext(BaseModel):
 
 @dataclass
 class AgentDeps:
-    """Зависимости хода: каталог, резолвер и то, что вернули инструменты."""
+    """Зависимости хода: каталог, резолвер, текст песни и то, что вернули инструменты."""
 
     context: ConversationContext
     search: SearchFn
     resolve_audio: ResolverFn
+    lyrics: LyricsFn
     search_results: dict[str, list[TrackOption]] = field(default_factory=dict)
     resolved: dict[str, AudioRef] = field(default_factory=dict)
     search_calls: list[str] = field(default_factory=list)

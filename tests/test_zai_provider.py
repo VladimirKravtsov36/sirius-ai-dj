@@ -57,6 +57,7 @@ class ZaiProviderTests(unittest.IsolatedAsyncioTestCase):
                     "Make Demo jazzy.", ConversationContext(), model=model,
                     search=lambda query: [TrackMatch("test:1", "Demo", None, ("Demo",), None, 1_000)],
                     resolve_audio=lambda track_id, **kwargs: AudioRef(audio_id="test-audio"),
+                    lyrics=lambda track_id: "Demo lyrics",
                 )
 
         self.assertEqual(len(requests), 1)
@@ -64,3 +65,4 @@ class ZaiProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(str(requests[0].url), ZAI_BASE_URL + "chat/completions")
         self.assertEqual(result.kind, "ready")
         self.assertEqual(result.plan.operation, Operation.RESTYLE_BY_TEXT)
+        self.assertEqual(result.plan.lyrics, "Demo lyrics")

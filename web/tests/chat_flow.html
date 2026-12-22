@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>web chat lyrics and reopen tests</title></head><body>
+<pre id="out"></pre>
+<script>
+const out = [];
+let frame = null;
+const pageErrors = [];
+
+const LYRICS = 'Du, du hast, du hast mich\nDu, du hast, du hast mich';
+const NOTE_WITH_LYRICS = 'ACE Step пока не подключён: звук пока не изменён.';
+const NOTE_NO_LYRICS = 'ACE Step пока не подключён: инструментал не изменён.';
+const NOTE_REOPEN = 'Восстановленный результат из истории.';
+
+function check(name, ok) { out.push((ok ? 'PASS ' : 'FAIL ') + name); }
+function pause(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
+async function waitFor(fn, label) {
+  for (let i = 0; i < 600; i++) {
+    let value = false;
+    try { value = fn(); } catch (e) { value = false; }
+    if (value) return value;
+    await pause(20);
+  }
+  throw new Error('Таймаут: ' + (label || 'waitFor'));
+}
+
+async function resetMock(config) {
+  const response = await fetch('/__mock/reset', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(config),
+  });
+  if (!response.ok) throw new Error('Не удалось сбросить mock: ' + response.status);
+}
+
+async function mockRequests() {
+  const response = await fetch('/__mock/requests');
+  return (await response.json()).requests || [];
+}
+
+async function loadPage(config) {
+  await resetMock(config);
+  try { localStorage.clear(); } catch (e) {}
+  if (frame) { frame.remove(); frame = null; }
+  frame = document.createElement('iframe');
+  frame.style.cssText = 'width:1200px;height:900px;border:0';
+  const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
+  frame.src = '../index.html';
+  document.body.append(frame);
+  await loaded;
+  const w = frame.contentWindow;
+  w.addEventListener('error', (e) => pageErrors.push(String(e.message || e.error || 'error')));
+  w.addEventListener('unhandledrejection', (e) => {
+    const reason = e.reason && (e.reason.message || e.reason);
+    pageErrors.push('unhandledrejection: ' + String(reason));
+  });
+  return frame;
+}
+
+function doc() { return frame.contentDocument; }
+function win() { return frame.contentWindow; }
+
+function evalInPage(expression) {
+  try { return win().eval(expression); } catch (e) { return 'EVAL_ERROR: ' + e.message; }
+}
+
+function activeChatId() { return evalInPage('activeChatId'); }
+function historyLoaded(id) { return evalInPage('histories.has(' + JSON.stringify(id) + ')'); }
+function audioSrc() { return String(evalInPage('audio.src') || ''); }
+
+function detailsBySummary(summaryText) {
+  return Array.from(doc().querySelectorAll('#messages details.lyrics')).filter((details) => {
+    const summary = details.querySelector('summary');
+    return summary && summary.textContent === summaryText;
+  });
+}
+function lyricsBlocks() { return detailsBySummary('Текст песни'); }
+function previewBlocks() { return detailsBySummary('Запрос ACE Step'); }
+
+function previewJson() {
+  const boxes = previewBlocks();
+  if (!boxes.length) return null;
+  const pre = boxes[0].querySelector('.lyrics-body');
+  if (!pre) return null;
+  try { return JSON.parse(pre.textContent); } catch (e) { return { __parseError: String(e) }; }
+}
+
+async function waitForChatLoaded(id) {
+  await waitFor(() => activeChatId() === id && historyLoaded(id), 'чат ' + id + ' загружен');
+}
+
+function submitPrompt(text) {
+  const page = doc();
+  const input = page.getElementById('prompt');
+  input.value = text;
+  const FormEvent = win().Event;
+  page.getElementById('chatForm').dispatchEvent(new FormEvent('submit', { bubbles: true, cancelable: true }));
+}
+
+function coverRequest(lyrics) {
+  const request = {
+    task_type: 'cover',
+    audio_cover_strength: 0.45,
+    batch_size: 1,
+    seed: 42,
+    use_cot_caption: false,
+    use_cot_language: false,
+    audio_config: { duration: 235, vocal_language: 'de', format: 'wav' },
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'text', text: '<prompt>upbeat pop-rock</prompt>' },
+        { type: 'input_audio', input_audio: { data: '<WAV: original-1>', format: 'wav' } },
+      ],
+    }],
+  };
+  if (lyrics != null) request.lyrics = lyrics;
+  return request;
+}
+
+function readyWithLyrics(chatId) {
+  return {
+    kind: 'ready',
+    message: 'Готово: сделана новая версия песни.',
+    options: [],
+    plan: null,
+    plan_id: null,
+    track: { role: 'source', track_id: 'demo:1', title: 'Du Hast', artists: ['Rammstein'], audio_id: 'original-1' },
+    result_audio_id: 'edit-1',
+    result_kind: 'edited',
+    result_note: NOTE_WITH_LYRICS,
+    source_title: 'Du Hast',
+    reference_title: null,
+    stub: true,
+    lyrics: LYRICS,
+    cover_request: coverRequest(LYRICS),
+    queue: [{ audio_id: 'edit-1', title: 'Du Hast', artist: 'Rammstein', duration_ms: 235000, track_id: 'demo:1', available: true }],
+    queue_position: 1,
+    chat_id: chatId,
+  };
+}
+
+function readyWithoutLyrics(chatId) {
+  return {
+    kind: 'ready',
+    message: 'Готово: новая версия инструментала.',
+    options: [],
+    plan: null,
+    plan_id: null,
+    track: { role: 'source', track_id: 'demo:2', title: 'Instrumental', artists: ['Test Artist'], audio_id: 'original-2' },
+    result_audio_id: 'edit-no-lyrics',
+    result_kind: 'edited',
+    result_note: NOTE_NO_LYRICS,
+    source_title: 'Instrumental',
+    reference_title: null,
+    stub: true,
+    cover_request: coverRequest(undefined),
+    queue: [{ audio_id: 'edit-no-lyrics', title: 'Instrumental', artist: 'Test Artist', duration_ms: 180000, track_id: 'demo:2', available: true }],
+    queue_position: 1,
+    chat_id: chatId,
+  };
+}
+
+function emptyChatState(chatId, title) {
+  return {
+    chat_id: chatId,
+    title,
+    events: [],
+    source_title: null,
+    reference_title: null,
+    last_result_audio_id: null,
+    queue: [],
+    queue_position: null,
+  };
+}
+
+function reopenedState() {
+  return {
+    chat_id: 'chat-lyrics',
+    title: 'Сделай веселее',
+    events: [
+      { type: 'user', message: 'Сделай веселее' },
+      {
+        type: 'answer',
+        kind: 'ready',
+        message: 'Готово: восстановленная версия песни.',
+        result_audio_id: 'reopen-1',
+        result_kind: 'edited',
+        result_note: NOTE_REOPEN,
+        source_title: 'Du Hast',
+        reference_title: null,
+        stub: true,
+        lyrics: LYRICS,
+        cover_request: coverRequest(LYRICS),
+      },
+    ],
+    source_title: 'Du Hast',
+    reference_title: null,
+    last_result_audio_id: 'reopen-1',
+    queue: [{ audio_id: 'reopen-1', title: 'Du Hast', artist: 'Rammstein', duration_ms: 235000, track_id: 'demo:1', available: true }],
+    queue_position: 1,
+  };
+}
+
+async function scenarioWithLyrics() {
+  const chatId = 'chat-lyrics-send';
+  await loadPage({
+    chats: [{ chat_id: chatId, title: 'Новый чат' }],
+    chat_states: { [chatId]: emptyChatState(chatId, 'Новый чат') },
+    turn_responses: { 'Сделай веселее': readyWithLyrics(chatId) },
+  });
+  await waitForChatLoaded(chatId);
+  submitPrompt('Сделай веселее');
+  await waitFor(() => lyricsBlocks().length === 1 && previewBlocks().length === 1 &&
+    doc().getElementById('result').classList.contains('show') &&
+    audioSrc().endsWith('/audio/edit-1'), 'ответ с текстом и плеером');
+
+  const page = doc();
+  const lyrics = lyricsBlocks()[0].querySelector('.lyrics-body').textContent;
+  check('ready response with lyrics shows lyrics in chat', lyrics === LYRICS);
+
+  const preview = previewJson();
+  check('ready response with lyrics preview contains the same lyrics',
+    !!preview && preview.task_type === 'cover' && preview.lyrics === LYRICS && preview.lyrics === lyrics);
+
+  check('ready response with lyrics shows playable audio result',
+    page.getElementById('result').classList.contains('show') &&
+    audioSrc().endsWith('/audio/edit-1') &&
+    page.getElementById('trackName').textContent.includes('Du Hast') &&
+    page.getElementById('trackDesc').textContent.includes(NOTE_WITH_LYRICS) &&
+    !!page.querySelector('#messages .mix-chip[data-audio-id="edit-1"]'));
+}
+
+async function scenarioWithoutLyrics() {
+  const chatId = 'chat-no-lyrics';
+  await loadPage({
+    chats: [{ chat_id: chatId, title: 'Новый чат' }],
+    chat_states: { [chatId]: emptyChatState(chatId, 'Новый чат') },
+    turn_responses: { 'Сделай грустнее': readyWithoutLyrics(chatId) },
+  });
+  await waitForChatLoaded(chatId);
+  submitPrompt('Сделай грустнее');
+  await waitFor(() => previewBlocks().length === 1 &&
+    doc().getElementById('result').classList.contains('show') &&
+    audioSrc().endsWith('/audio/edit-no-lyrics'), 'ответ без текста и плеером');
+
+  const page = doc();
+  check('ready response without lyrics still shows playable audio result',
+    page.getElementById('result').classList.contains('show') &&
+    audioSrc().endsWith('/audio/edit-no-lyrics') &&
+    page.getElementById('trackName').textContent.includes('Instrumental') &&
+    page.getElementById('trackDesc').textContent.includes(NOTE_NO_LYRICS) &&
+    !!page.querySelector('#messages .mix-chip[data-audio-id="edit-no-lyrics"]'));
+
+  check('ready response without lyrics has no lyrics block',
+    lyricsBlocks().length === 0 && page.querySelectorAll('#messages details.lyrics').length === 1);
+
+  const preview = previewJson();
+  check('ready response without lyrics preview has no lyrics field',
+    !!preview && preview.task_type === 'cover' && !Object.prototype.hasOwnProperty.call(preview, 'lyrics'));
+}
+
+async function scenarioReopen() {
+  await loadPage({
+    chats: [
+      { chat_id: 'chat-other', title: 'Другой чат' },
+      { chat_id: 'chat-lyrics', title: 'Сделай веселее' },
+    ],
+    chat_states: {
+      'chat-other': {
+        ...emptyChatState('chat-other', 'Другой чат'),
+        events: [{ type: 'user', message: 'Привет' }],
+      },
+      'chat-lyrics': reopenedState(),
+    },
+    turn_responses: {},
+  });
+  await waitForChatLoaded('chat-other');
+
+  const chatRow = doc().querySelector('#chatList .chat-item[data-id="chat-lyrics"]');
+  const hadChatRow = !!chatRow;
+  if (chatRow) chatRow.click();
+  await waitFor(() => activeChatId() === 'chat-lyrics' &&
+    lyricsBlocks().length === 1 && previewBlocks().length === 1 &&
+    doc().getElementById('result').classList.contains('show') &&
+    audioSrc().endsWith('/audio/reopen-1'), 'открытие сохранённого чата');
+
+  const requests = await mockRequests();
+  check('reopened conversation is loaded from server state',
+    hadChatRow && requests.some((r) => r.method === 'GET' && r.path === '/chats/chat-lyrics'));
+
+  const page = doc();
+  check('reopened conversation restores playable audio',
+    page.getElementById('result').classList.contains('show') &&
+    audioSrc().endsWith('/audio/reopen-1') &&
+    page.getElementById('trackName').textContent.includes('Du Hast') &&
+    page.getElementById('trackDesc').textContent.includes(NOTE_REOPEN));
+
+  const preview = previewJson();
+  check('reopened conversation restores ACE Step preview',
+    !!preview && preview.task_type === 'cover' && preview.lyrics === LYRICS);
+
+  check('reopened conversation restores lyrics',
+    lyricsBlocks().length === 1 && lyricsBlocks()[0].querySelector('.lyrics-body').textContent === LYRICS);
+
+  doc().querySelector('#chatList .chat-item[data-id="chat-other"]').click();
+  await waitFor(() => activeChatId() === 'chat-other' &&
+    !doc().getElementById('result').classList.contains('show'), 'возврат в другой чат');
+  doc().querySelector('#chatList .chat-item[data-id="chat-lyrics"]').click();
+  await waitFor(() => activeChatId() === 'chat-lyrics' &&
+    lyricsBlocks().length === 1 && previewBlocks().length === 1 &&
+    doc().getElementById('result').classList.contains('show') &&
+    audioSrc().endsWith('/audio/reopen-1'), 'повторное открытие чата');
+
+  const again = previewJson();
+  check('reopened conversation restores lyrics, preview and audio again after switching chats',
+    lyricsBlocks()[0].querySelector('.lyrics-body').textContent === LYRICS &&
+    !!again && again.lyrics === LYRICS &&
+    audioSrc().endsWith('/audio/reopen-1'));
+}
+
+async function run() {
+  await scenarioWithLyrics();
+  await scenarioWithoutLyrics();
+  await scenarioReopen();
+  check('no JavaScript errors in the chat page', pageErrors.length === 0);
+  document.getElementById('out').textContent = out.join('\n');
+}
+
+run().catch((error) => {
+  document.getElementById('out').textContent = out.join('\n') + '\nTHREW ' + error.message;
+});
+</script>
+</body></html>

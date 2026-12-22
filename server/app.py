@@ -22,7 +22,7 @@ from contextlib import closing, contextmanager
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock, Thread
+from threading import Lock
 from typing import Any
 
 import anyio
@@ -68,8 +68,6 @@ OWN_UPLOAD_EDIT_ANSWER = (
     "Изменить звучание своего файла сейчас не могу: нейросеть выключена. Слушать и сводить файлы можно."
 )
 MIX_NEEDS_TWO_UPLOADS = "Для сведения нужны два своих файла."
-EDITING_MESSAGE = "Меняю песню…"
-EDIT_BUSY_MESSAGE = "Подождите, идёт другая правка."
 MODEL_UNAVAILABLE_NOTE = "Работаю без нейросети: нахожу и выдаю песню, но не меняю её."
 _UNSET = object()
 _CLIENT: Any = _UNSET
@@ -118,7 +116,6 @@ class Chat:
         self.queue: list[QueueEntry] = []  # очередь песен отдельно от переписки
         self.queue_pos = -1  # текущая позиция очереди (индекс), -1 — ничего не выбрано
         self.fallback_choices: list = []  # открытый список релизов, собранный без модели
-        self.job: dict | None = None  # последняя задача правки: переживает перезапуск в SQLite
         self.title = "Новый чат"
         self.touched = time.time()
 
@@ -129,9 +126,7 @@ class Chat:
         """
         if event.get("type") == "user" and self.title == "Новый чат":
             self.title = event["message"].strip()[:40] or self.title
-        stored = {key: value for key, value in event.items() if not key.startswith("queue")}
-        stored.setdefault("created_at_ms", int(time.time() * 1000))
-        self.log.append(stored)
+        self.log.append({key: value for key, value in event.items() if not key.startswith("queue")})
         del self.log[:-MAX_CHAT_EVENTS]
         self.touched = time.time()
 
@@ -139,13 +134,8 @@ class Chat:
         """Состояние чата для страницы: история, выбранные песни, очередь и последний результат."""
         last_player = next((event.get("result_audio_id") for event in reversed(self.log)
                             if event.get("type") == "answer" and event.get("result_audio_id")), None)
-        state = {"chat_id": self.id, "title": self.title, "events": list(self.log),
-                 "last_result_audio_id": last_player, **_titles(self), **_queue_view(self),
-                 **_versions_view(self.log)}
-        job = self.job
-        if job:
-            state["job"] = _job_view(job)
-        return state
+        return {"chat_id": self.id, "title": self.title, "events": list(self.log),
+                "last_result_audio_id": last_player, **_titles(self), **_queue_view(self)}
 
     def to_dict(self) -> dict:
         """Всё, что переживает перезапуск сервера; ожидающие вопросы и подсказки не сохраняются."""
@@ -159,7 +149,6 @@ class Chat:
             "queue_pos": self.queue_pos,
             "uploads": {key: value.model_dump(mode="json") for key, value in self.uploads.items()},
             "files": {key: str(value) for key, value in self.files.items()},
-            "job": self.job,
         }
 
     @classmethod
@@ -178,8 +167,6 @@ class Chat:
             chat.uploads[key] = UploadedFile.model_validate(value)
         for key, value in (data.get("files") or {}).items():
             chat.files[key] = Path(value)
-        job = data.get("job")
-        chat.job = dict(job) if isinstance(job, dict) else None
         return chat
 
 
@@ -194,8 +181,6 @@ UPLOAD_LIMITS: dict = {}  # переопределяет лимиты ingest_upl
 # (track_id, *, duration_ms, output_dir) -> AudioRef; WAV публикуется в output_dir.
 CATALOG_RESOLVER: Callable[..., AudioRef] | None = None  # назначается после _default_catalog_resolver
 _TURN_LOCK = Lock()  # общая обработка (FFmpeg, будущее GPU): одна операция на сервер
-_EDIT_LOCK = Lock()  # одна фоновая правка ACE-Step на весь сервер
-_JOB_LOCK = Lock()  # атомарные снимки задачи правки для /jobs и состояния чата
 _CHAT_REGISTRY_LOCK = Lock()
 MODEL_TIMEOUT_S = 60.0
 MAX_CHATS = 64

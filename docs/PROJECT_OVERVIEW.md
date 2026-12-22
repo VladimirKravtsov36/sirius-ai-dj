@@ -208,7 +208,6 @@ FastAPI (единый Python-процесс на сервере с 1 GPU)
 - **Яндекс Музыка:**
   - Поиск (`search`): https://github.com/MarshalX/yandex-music-api/blob/main/yandex_music/_client/search.py
   - Скачивание (`Track.download`): https://github.com/MarshalX/yandex-music-api/blob/main/yandex_music/track/track.py#L403-L425
-  - Условия сервиса (п. 2.7): https://yandex.ru/legal/music_termsofuse/ru
 - **FastAPI / Async API:**
   - Модели ответа: https://fastapi.tiangolo.com/tutorial/response-model/
   - Паттерн Async Request-Reply: https://learn.microsoft.com/en-us/azure/architecture/patterns/async-request-reply

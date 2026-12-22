@@ -19,3 +19,7 @@
 | [09 · Восстанавливать активную генерацию без повторного запуска GPU](issues/09-job-recovery.md) | [04](issues/04-text-cover.md) | [#14](https://github.com/VladimirKravtsov36/sirius-ai-dj/issues/14) |
 | [10 · Показать ошибку и повторить неудачный кавер с прежними параметрами](issues/10-retry-generation.md) | [04](issues/04-text-cover.md) | [#15](https://github.com/VladimirKravtsov36/sirius-ai-dj/issues/15) |
 | [11 · Развернуть MVP на RunPod и пройти браузерную приёмку](issues/11-runpod-acceptance.md) | [06](issues/06-missing-lyrics.md), [08](issues/08-reference-controls.md), [09](issues/09-job-recovery.md), [10](issues/10-retry-generation.md) | [#16](https://github.com/VladimirKravtsov36/sirius-ai-dj/issues/16) |
+
+## После экспериментов с каверами
+
+[12 · Единый пресет и скрытый подбор референса](issues/12-cover-preset.md) уточняет итоговые правила задач 04, 05, 07, 08 и 10. Старые протоколы приёмки описывают предыдущую версию.

@@ -81,6 +81,7 @@ class MissingLyrics(unittest.TestCase):
             self.assertEqual([p["lyrics"] for p in generator.releases], [WORDS, WORDS])
             self.assertEqual(catalog.words, ["1:3"])
             self.assertEqual(len(contexts), 3)
+            self.assertEqual(json.loads(contexts[-1])["versions"][0]["prompt"], "Heavy riffs")
             self.assertTrue(all("Свет за окном" not in context for context in contexts))
 
     def test_conflict_keeps_prompt_and_retry_out_of_model(self):

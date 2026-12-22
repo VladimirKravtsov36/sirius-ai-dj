@@ -69,9 +69,17 @@ function render(chat) {
     const bubble = document.createElement('div');
     bubble.className = 'bubble';
     bubble.textContent = event.text;
+    if (event.audio_id) {
+      const card = document.createElement("button");
+      card.className = "mix-chip";
+      card.textContent = "▶ " + event.track.artists.join(", ") + " — " + event.track.title;
+      card.onclick = () => { selectTrack(event); play(); };
+      bubble.append(document.createElement("br"), card);
+    }
     row.append(bubble);
     messages.append(row);
   }
+  renderPlayer(chat);
   messages.scrollTop = messages.scrollHeight;
   input.disabled = $('.send').disabled = false;
   list();
@@ -130,3 +138,69 @@ $('#chatForm').onsubmit = async event => {
   }
 };
 start().catch(error => { if (!dialog.open) notify(error); });
+
+const audio = document.createElement('audio');
+audio.preload = 'none';
+document.body.append(audio);
+const seek = $('#seekBar');
+seek.step = '0.01';
+let playlist = [], selected;
+function renderPlayer(chat) {
+  playlist = chat.events.filter(event => event.audio_id);
+  $('#playerEmpty').hidden = !!playlist.length;
+  $('#result').classList.toggle('show', !!playlist.length);
+  $('.content-grid').classList.toggle('player-active', !!playlist.length);
+  $('#prevTrackBtn').hidden = $('#nextTrackBtn').hidden = playlist.length < 2;
+  $('#downloadBtn').hidden = true;
+  selectTrack(playlist.at(-1));
+}
+function selectTrack(event) {
+  if (selected?.audio_id === event?.audio_id) return;
+  selected = event;
+  audio.pause();
+  audio.removeAttribute('src');
+  if (event) {
+    audio.src = '/audio/' + event.audio_id;
+    $('#trackName').textContent = event.track.title;
+    $('#trackDesc').textContent = [event.track.artists.join(', '), event.track.release, event.track.version].filter(Boolean).join(' · ');
+  }
+  audio.load();
+  progress();
+}
+function play() {
+  audio.play().catch(error => {
+    if (error.name !== 'AbortError') notify(new Error('Не удалось воспроизвести запись. Проверьте доступ к аудио.'));
+  });
+}
+function skip(step) {
+  const index = playlist.findIndex(event => event.audio_id === selected.audio_id);
+  selectTrack(playlist[(index + step + playlist.length) % playlist.length]);
+  play();
+}
+$('#prevTrackBtn').onclick = () => skip(-1);
+$('#nextTrackBtn').onclick = () => skip(1);
+$('#playBtn').onclick = () => audio.paused ? play() : audio.pause();
+audio.onplay = audio.onpause = () => {
+  $('#vinylDisc').classList.toggle('spinning', !audio.paused);
+  $('#playBtn').textContent = audio.paused ? '▶' : 'Ⅱ';
+  $('#playBtn').ariaLabel = audio.paused ? 'Слушать' : 'Пауза';
+};
+function formatTime(seconds) {
+  return Math.floor(seconds/60) + ':' + String(Math.floor(seconds%60)).padStart(2, '0');
+}
+function progress() {
+  const duration = audio.duration || (selected?.track.duration_ms || 0)/1000;
+  seek.max = duration;
+  seek.value = audio.currentTime;
+  $('#currentTime').textContent = formatTime(audio.currentTime);
+  $('#duration').textContent = formatTime(duration);
+  seek.style.setProperty('--seek', (100*audio.currentTime/(duration || 1)) + '%');
+}
+audio.onloadedmetadata = audio.ontimeupdate = progress;
+seek.oninput = () => { audio.currentTime = Number(seek.value); };
+const volume = $('#volumeRange');
+volume.oninput = () => {
+  audio.volume = volume.value/100;
+  volume.style.setProperty('--vol', volume.value + '%');
+};
+volume.oninput();

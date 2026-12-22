@@ -10,6 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, SecretStr
 
+from server.music import CatalogError, Yandex, converse, openrouter, prepare_track
 from server.cover_storage import Storage
 
 WEB = Path(__file__).resolve().parents[1] / "web"
@@ -25,10 +26,12 @@ class Turn(BaseModel):
 
 
 def configured_app():
-    return create_app(Path(os.environ["RAVIX_DATA"]), os.environ["RAVIX_PASSWORD"])
+    return create_app(Path(os.environ["RAVIX_DATA"]), os.environ["RAVIX_PASSWORD"],
+                      model=openrouter(key) if (key := os.getenv("OPENROUTER_API_KEY")) else None,
+                      catalog=Yandex(os.getenv("YANDEX_MUSIC_TOKEN")))
 
 
-def create_app(root: Path, password: str):
+def create_app(root: Path, password: str, *, model=None, catalog=None):
     if not password.strip():
         raise ValueError("Set RAVIX_PASSWORD")
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -110,10 +113,42 @@ def create_app(root: Path, password: str):
             if not chat["events"]:
                 chat["title"] = text[:60]
             chat["events"].append(dict(role="user", text=text))
+            try:
+                if model is None:
+                    raise RuntimeError("Missing OpenRouter configuration")
+                event = await converse(chat, model, catalog)
+            except CatalogError as exc:
+                event = dict(role="assistant", text=str(exc))
+            except Exception:
+                event = dict(role="assistant", text="OpenRouter недоступен. Попробуйте позже.")
+            chat["events"].append(event)
             chat["updated"] = time.time()
             store.save_chat(sid, data.chat_id, chat)
             return chat
         finally:
             writing.discard(data.chat_id)
+
+    preparing = {}
+
+    async def original(track):
+        tid = track["track_id"]
+        if tid not in preparing:
+            task = asyncio.create_task(asyncio.to_thread(prepare_track, store, catalog, track))
+            preparing[tid] = task
+            task.add_done_callback(lambda _: preparing.pop(tid, None))
+        try:
+            return await asyncio.shield(preparing[tid])
+        except CatalogError as exc:
+            raise HTTPException(502, str(exc)) from None
+        except Exception:
+            raise HTTPException(502, "Не удалось подготовить запись") from None
+
+    @app.get("/audio/{audio_id}")
+    async def audio(audio_id: str, sid=Depends(session)):
+        for (owner, _), chat in chats.items():
+            if owner == sid and audio_id in chat.get("audio", {}):
+                track = chat["tracks"][chat["audio"][audio_id]]
+                return FileResponse(await original(track), media_type="audio/wav")
+        raise HTTPException(404, "Запись не найдена")
 
     return app

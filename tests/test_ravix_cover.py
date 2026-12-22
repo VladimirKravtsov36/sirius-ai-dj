@@ -44,8 +44,10 @@ def respond(messages, info):
 class Generator:
     def __init__(self):
         self.releases = []
+        self.ports = []
 
     def __call__(self, request):
+        self.ports.append(request.url.port)
         if request.url.path == "/release_task":
             payload = json.loads(request.content)
             self.releases.append(payload)
@@ -77,14 +79,16 @@ class TextCover(unittest.TestCase):
             self.assertTrue(Path(payload.pop("src_audio_path")).is_file())
             self.assertTrue(Path(payload.pop("reference_audio_path")).is_file())
             self.assertEqual(payload, dict(
-                model="acestep-v15-xl-sft", task_type="cover", audio_cover_strength=0.8,
-                cover_noise_strength=0, inference_steps=50, guidance_scale=7, shift=1,
+                model="acestep-v15-xl-turbo", task_type="cover", audio_cover_strength=0.8,
+                cover_noise_strength=0, inference_steps=8, guidance_scale=1, shift=3,
                 instrumental=False, thinking=False, use_format=False, use_cot_caption=False,
                 use_cot_language=False, use_random_seed=False, seed=20261219, batch_size=1,
                 audio_format="wav", prompt="Uptempo jazz", vocal_language="en",
                 lyrics=Catalog().lyrics("12:34"),
             ))
             self.assertNotIn(root, json.dumps(chat))
+            self.assertEqual(client.get("/jobs/" + chat["active_job"]).json()["status"], "done")
+            self.assertEqual(generator.ports, [18002, 18002, 18002])
 
     def test_unavailable_reference_is_replaced_before_the_only_submission(self):
         class Fallback(Catalog):

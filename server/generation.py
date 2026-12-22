@@ -23,8 +23,10 @@ class Ace:
         self.directory = directory.resolve()
         self.transport = transport
 
-    def client(self):
-        return httpx.AsyncClient(base_url="http://127.0.0.1:18001", trust_env=False,
+    def client(self, model):
+        # Poll pre-migration jobs on the API that accepted them.
+        port = {"acestep-v15-xl-turbo": 18002, "acestep-v15-xl-sft": 18001}[model]
+        return httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False,
                                  headers={"Authorization": f"Bearer {self.key}"},
                                  transport=self.transport, timeout=30)
 
@@ -39,8 +41,8 @@ class Ace:
     def cleanup(self, job_id):
         shutil.rmtree(self.directory / ("ravix-" + job_id), ignore_errors=True)
 
-    async def result(self, task_id):
-        async with self.client() as client:
+    async def result(self, task_id, model):
+        async with self.client(model) as client:
             response = await client.post("/query_result", json={"task_id_list": [task_id]})
             if response.status_code in (408, 429) or response.status_code >= 500:
                 return None
@@ -61,7 +63,7 @@ class Ace:
         payload = dict(job["params"], lyrics=lyrics, **paths)
         # Keep the measured duration for validation. ACE derives timing from the source.
         payload.pop("audio_duration")
-        async with self.client() as client:
+        async with self.client(payload["model"]) as client:
             response = await client.post("/release_task", json=payload)
             task_id = response.raise_for_status().json()["data"]["task_id"]
             if not isinstance(task_id, str) or not task_id:
@@ -77,8 +79,8 @@ def parameters(plan, lyrics, source):
     with wave.open(str(source)) as audio:
         duration = audio.getnframes() / audio.getframerate()
     return dict(
-        model="acestep-v15-xl-sft", task_type="cover", audio_cover_strength=0.8,
-        cover_noise_strength=0, inference_steps=50, guidance_scale=7, shift=1,
+        model="acestep-v15-xl-turbo", task_type="cover", audio_cover_strength=0.8,
+        cover_noise_strength=0, inference_steps=8, guidance_scale=1, shift=3,
         instrumental=False, thinking=False, use_format=False, use_cot_caption=False,
         use_cot_language=False, use_random_seed=False, seed=20261219, batch_size=1,
         audio_format="wav", prompt=plan["prompt"], vocal_language=normalize_language(lang, lyrics),
@@ -216,7 +218,7 @@ async def poll(chat, job, sid, store, ace):
 async def finish(chat, job, sid, store, ace):
     jid = job["job_id"]
     try:
-        data = await ace.result(job["task_id"])
+        data = await ace.result(job["task_id"], job["params"]["model"])
         if data is None:
             return
         await asyncio.to_thread(validate_cover_audio, data, expected_duration_s=job["params"]["audio_duration"],

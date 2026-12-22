@@ -2,7 +2,7 @@
 
 **MVP RAVIX** · [Развёртывание и приёмка на RunPod](docs/RUNPOD.md) · [Спецификация](.scratch/ai-dj-cover/spec.md)
 
-## Быстрый запуск RAVIX и ACE-Step XL SFT
+## Быстрый запуск RAVIX и ACE-Step XL Turbo
 
 На новом GPU Pod с Ubuntu 24.04 подключите подготовленный Global Volume команды в `/workspace`. Выполните в терминале Pod под root
 

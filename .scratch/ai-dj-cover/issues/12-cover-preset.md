@@ -17,13 +17,13 @@
 
 ```json
 {
-  "model": "acestep-v15-xl-sft",
+  "model": "acestep-v15-xl-turbo",
   "task_type": "cover",
   "audio_cover_strength": 0.8,
   "cover_noise_strength": 0,
-  "inference_steps": 50,
-  "guidance_scale": 7,
-  "shift": 1,
+  "inference_steps": 8,
+  "guidance_scale": 1,
+  "shift": 3,
   "instrumental": false,
   "thinking": false,
   "use_format": false,

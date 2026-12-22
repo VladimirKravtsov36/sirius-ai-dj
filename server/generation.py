@@ -11,7 +11,7 @@ import httpx
 from langdetect import DetectorFactory, LangDetectException, detect
 
 from agent.acestep import clean_lyrics, normalize_language, validate_cover_audio
-from server.music import catalog_call
+from server.music import catalog_call, original_id
 
 DetectorFactory.seed = 0
 
@@ -27,10 +27,13 @@ class Ace:
                                  headers={"Authorization": f"Bearer {self.key}"},
                                  transport=self.transport, timeout=30)
 
-    def stage(self, job_id, source):
+    def stage(self, job_id, source, reference):
         directory = self.directory / ("ravix-" + job_id)
         directory.mkdir(mode=0o700)
-        return str(shutil.copyfile(source, directory / "source.wav"))
+        paths = {"src_audio_path": str(shutil.copyfile(source, directory / "source.wav"))}
+        if reference is not None:
+            paths["reference_audio_path"] = str(shutil.copyfile(reference, directory / "reference.wav"))
+        return paths
 
     def cleanup(self, job_id):
         shutil.rmtree(self.directory / ("ravix-" + job_id), ignore_errors=True)
@@ -52,9 +55,9 @@ class Ace:
                 raise ValueError("Invalid audio path")
             return (await client.get(url)).raise_for_status().content
 
-    async def submit(self, job, source, lyrics):
-        path = await asyncio.to_thread(self.stage, job["job_id"], source)
-        payload = dict(job["params"], lyrics=lyrics, src_audio_path=path)
+    async def submit(self, job, source, lyrics, reference=None):
+        paths = await asyncio.to_thread(self.stage, job["job_id"], source, reference)
+        payload = dict(job["params"], lyrics=lyrics, **paths)
         async with self.client() as client:
             response = await client.post("/release_task", json=payload)
             task_id = response.raise_for_status().json()["data"]["task_id"]
@@ -80,7 +83,10 @@ def parameters(plan, lyrics, source):
 
 async def start_cover(chat, plan, *, sid, store, catalog, original, ace):
     tid = plan["src_audio"]
-    if tid not in chat["tracks"] or plan["reference_audio"] is not None:
+    ref = plan["reference_audio"]
+    if ref is not None and (ref not in chat["tracks"] or ref == tid):
+        return dict(role="assistant", text="Какую другую запись использовать как образец?")
+    if tid not in chat["tracks"]:
         return dict(role="assistant", text="Уточните исходную запись.")
     too_long = dict(role="assistant", text="ACE-Step поддерживает песни длительностью до 8 минут.")
     if (chat["tracks"][tid].get("duration_ms") or 0) > 480000:
@@ -95,6 +101,7 @@ async def start_cover(chat, plan, *, sid, store, catalog, original, ace):
     if not ace or not ace.key:
         return dict(role="assistant", text="ACE-Step не настроен.")
     source = await original(chat["tracks"][tid])
+    reference = await original(chat["tracks"][ref]) if ref is not None else None
     params = await asyncio.to_thread(parameters, plan, lyrics, source)
     if params["audio_duration"] > 480:
         return too_long
@@ -103,7 +110,7 @@ async def start_cover(chat, plan, *, sid, store, catalog, original, ace):
     chat.setdefault("jobs", {})[jid] = job
     store.save_chat(sid, chat["id"], chat)
     try:
-        job["task_id"] = await ace.submit(job, source, lyrics)
+        job["task_id"] = await ace.submit(job, source, lyrics, reference)
     except Exception:
         job["status"] = "unknown"
         return dict(role="assistant", text="Не удалось подтвердить запуск ACE-Step.")
@@ -133,10 +140,13 @@ async def poll(chat, job, sid, store, ace):
         store.save_generation(job)
     else:
         audio_id = secrets.token_hex(16)
-        job.update(status="done", result_audio_id=audio_id)
+        number = 1 + sum(item["status"] == "done" for item in chat["jobs"].values())
+        job.update(status="done", result_audio_id=audio_id, version=number)
         await asyncio.to_thread(store.save_generation, job, data)
         track = chat["tracks"][job["plan"]["src_audio"]]
-        event = dict(role="assistant", text="Кавер готов", track=track, job_id=jid, audio_id=audio_id)
+        event = dict(role="assistant", text=f"Кавер готов · Версия {number}", track=track,
+                     job_id=jid, audio_id=audio_id, version=number,
+                     original_audio_id=original_id(chat, track["track_id"]))
     chat.pop("active_job", None)
     for entry in chat["events"]:
         if entry.get("job_id") == jid:

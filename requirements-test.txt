@@ -1,0 +1,3 @@
+-r requirements-agent.txt
+-r requirements-yandex-music.txt
+playwright==1.66.1

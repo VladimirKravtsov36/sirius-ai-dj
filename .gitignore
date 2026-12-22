@@ -2,3 +2,5 @@
 /.venv/
 /debug.log
 __pycache__/
+
+/.venv-mvp/

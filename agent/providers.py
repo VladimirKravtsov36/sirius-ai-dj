@@ -100,6 +100,8 @@ def _build_gemini_model(*, api_key: str, model_name: str, http_client=None) -> M
         async def request(self, messages, model_settings, model_request_parameters):
             try:
                 return await super().request(messages, model_settings, model_request_parameters)
+            except ModelHTTPError as error:
+                raise ModelHTTPError(error.status_code, self.model_name, {}) from None
             except google_errors.APIError as error:
                 status = int(getattr(error, "code", 0) or 0)
                 if not 100 <= status <= 599:

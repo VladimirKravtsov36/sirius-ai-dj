@@ -54,19 +54,27 @@ class GeminiSelectionTests(unittest.TestCase):
         )
 
 
-class GeminiEndpointTests(unittest.TestCase):
-    def test_builder_uses_gemini_provider(self):
-        with patch("pydantic_ai.providers.google._SafelyClosingClient") as client:
+class GeminiEndpointTests(unittest.IsolatedAsyncioTestCase):
+    async def test_builder_uses_gemini_provider(self):
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            return httpx.Response(403, json={"error": {"code": 403, "message": "Forbidden"}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             model = providers._build_gemini_model(
-                api_key="secret", model_name="gemini-3.5-flash-lite"
+                api_key="secret", model_name="gemini-3.5-flash-lite", http_client=client
             )
+            with self.assertRaises(ModelHTTPError):
+                await Agent(model).run("hello")
 
         self.assertEqual(providers.GEMINI_DEFAULT_MODEL, "gemini-3.5-flash-lite")
         self.assertEqual(providers.GEMINI_MAX_OUTPUT_TOKENS, 1024)
         self.assertEqual(model.model_name, "gemini-3.5-flash-lite")
         self.assertEqual(model.settings["max_tokens"], 1024)
-        self.assertEqual(client.call_args.kwargs["api_key"], "secret")
-        self.assertFalse(client.call_args.kwargs["vertexai"])
+        self.assertEqual(requests[0].url.host, "generativelanguage.googleapis.com")
+        self.assertEqual(requests[0].headers["x-goog-api-key"], "secret")
 
 
 class GeminiErrorStatusTests(unittest.IsolatedAsyncioTestCase):

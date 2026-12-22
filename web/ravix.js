@@ -144,7 +144,7 @@ $('#chatForm').onsubmit = async event => {
   const current = revision;
   input.disabled = $('.send').disabled = true;
   try {
-    const chat = await api('/turns', {chat_id:active.id, seen_update:active.updated, message:input.value});
+    const chat = await api('/turns', {chat_id:active.id, seen_update:active.updated, player_version:selected?.version, message:input.value});
     chats.find(c => c.id === chat.id).title = chat.title;
     if (current === revision) {
       input.value = '';
@@ -164,15 +164,29 @@ const seek = $('#seekBar');
 seek.step = '0.01';
 let playlist = [], selected;
 function renderPlayer(chat) {
-  playlist = chat.events.filter(event => event.audio_id);
+  const available = new Map();
+  const events = chat.events.filter(event => event.audio_id);
+  for (const event of events) {
+    if (event.original_audio_id) {
+      available.set(event.original_audio_id, {track:event.track, audio_id:event.original_audio_id});
+    }
+    available.set(event.audio_id, event);
+  }
+  playlist = [...available.values()];
+  $('#versions').replaceChildren(...playlist.map(event => {
+    const label = event.version ? 'Версия ' + event.version : 'Оригинал';
+    return new Option(label + ' · ' + event.track.title, event.version || event.audio_id);
+  }));
   $('#playerEmpty').hidden = !!playlist.length;
   $('#result').classList.toggle('show', !!playlist.length);
   $('.content-grid').classList.toggle('player-active', !!playlist.length);
   $('#prevTrackBtn').hidden = $('#nextTrackBtn').hidden = playlist.length < 2;
 
-  selectTrack(playlist.at(-1));
+  selectTrack(events.at(-1));
 }
+$('#versions').onchange = event => selectTrack(playlist[event.target.selectedIndex]);
 function selectTrack(event) {
+  if (event) $('#versions').value = event.version || event.audio_id;
   if (selected?.audio_id === event?.audio_id) return;
   selected = event;
   $('#downloadBtn').hidden = !event?.job_id;
@@ -190,7 +204,7 @@ $('#downloadBtn').onclick = () => {
   if (!selected?.job_id) return;
   const link = document.createElement('a');
   link.href = audio.src;
-  link.download = selected.track.title + ' — ' + selected.audio_id + '.wav';
+  link.download = selected.track.title + ' — Версия ' + selected.version + '.wav';
   link.click();
 };
 function play() {

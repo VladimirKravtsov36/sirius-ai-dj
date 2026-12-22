@@ -1,5 +1,6 @@
 """Single-process RAVIX server. Run uvicorn server.ravix:configured_app --factory."""
 import asyncio
+from contextlib import asynccontextmanager, suppress
 import hashlib
 import os
 import secrets
@@ -23,6 +24,7 @@ class Login(BaseModel):
 
 class Turn(BaseModel):
     chat_id: str
+    player_version: int | None = Field(default=None, ge=1)
     seen_update: float | None = None
     message: str = Field(min_length=1, max_length=32000)
 
@@ -37,13 +39,54 @@ def configured_app():
 def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None):
     if not password.strip():
         raise ValueError("Set RAVIX_PASSWORD")
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    submitting = asyncio.Lock()
+    polling = asyncio.Lock()
+    busy = "Генератор занят. Дождитесь окончания текущей версии."
+
+    last_poll = {}
+
+    async def observe(chat, job, sid):
+        async with polling:
+            if job["status"] == "running":
+                await poll(chat, job, sid, store, ace)
+                if job["status"] == "running":
+                    last_poll[job["job_id"]] = time.monotonic()
+                else:
+                    last_poll.pop(job["job_id"], None)
+
+    async def monitor():
+        # A closed tab must not hold the Pod forever.
+        while True:
+            await asyncio.sleep(3)
+            for (owner, _), chat in list(chats.items()):
+                jid = chat.get("active_job")
+                if jid and time.monotonic() - last_poll.get(jid, 0) >= 3:
+                    await observe(chat, chat["jobs"][jid], owner)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        watcher = asyncio.create_task(monitor())
+        try:
+            yield
+        finally:
+            watcher.cancel()
+            with suppress(asyncio.CancelledError):
+                await watcher
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     store = Storage(root)
     chats = {}
     writing = set()
     for sid, cid in store.chats():
         chat = store.load_chat(sid, cid)
         if chat:
+            for job in chat.get("jobs", {}).values():
+                if job["status"] == "submitting":
+                    job["status"] = "unknown"
+                    chat["events"].append(dict(role="assistant", job_id=job["job_id"],
+                                               text="Не удалось подтвердить запуск ACE-Step. Повтора не было."))
+                    store.save_generation(job)
+                    store.save_chat(sid, cid, chat)
             chats[sid, cid] = chat
 
     def session(request: Request):
@@ -113,18 +156,24 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
         if not text:
             raise HTTPException(422, "Введите сообщение")
         if data.chat_id in writing or chat.get("active_job"):
-            raise HTTPException(409, "Дождитесь ответа")
+            raise HTTPException(409, busy if chat.get("active_job") else "Дождитесь ответа")
         if selection_number(text) and data.seen_update is not None and data.seen_update != chat["updated"]:
             raise HTTPException(409, "Список изменился. Откройте чат заново.")
         writing.add(data.chat_id)
         try:
             if not chat["events"]:
                 chat["title"] = text[:60]
-            chat["events"].append(dict(role="user", text=text))
+            message = dict(role="user", text=text)
+            if data.player_version and any(event.get("version") == data.player_version for event in chat["events"]):
+                message["player_version"] = data.player_version
+            chat["events"].append(message)
             try:
                 async def start(plan):
-                    return await start_cover(chat, plan, sid=sid, store=store, catalog=catalog,
-                                             original=original, ace=ace)
+                    if submitting.locked() or any(c.get("active_job") for c in chats.values()):
+                        raise HTTPException(409, busy)
+                    async with submitting:
+                        return await start_cover(chat, plan, sid=sid, store=store, catalog=catalog,
+                                                 original=original, ace=ace)
 
                 if plan := chat.pop("awaiting_lyrics", None):
                     chat["events"][-1]["kind"] = "lyrics"
@@ -135,6 +184,11 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
                 else:
                     event = dict(role="assistant", text="OpenRouter не настроен.")
             except HTTPException as error:
+                if error.status_code == 409:
+                    chat["events"].pop()
+                    if not chat["events"]:
+                        chat["title"] = "Новый чат"
+                    raise
                 event = dict(role="assistant", text=error.detail)
             except CatalogError as exc:
                 event = dict(role="assistant", text=str(exc))
@@ -162,16 +216,12 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
         except Exception:
             raise HTTPException(502, "Не удалось подготовить запись") from None
 
-    polling = asyncio.Lock()
-
     @app.get("/jobs/{jid}")
     async def check_job(jid: str, sid=Depends(session)):
         for (owner, _), chat in chats.items():
             if owner == sid and jid in chat.get("jobs", {}):
                 job = chat["jobs"][jid]
-                async with polling:
-                    if job["status"] == "running":
-                        await poll(chat, job, sid, store, ace)
+                await observe(chat, job, sid)
                 return dict(job_id=jid, status=job["status"], result_audio_id=job.get("result_audio_id"))
         raise HTTPException(404, "Задание не найдено")
 

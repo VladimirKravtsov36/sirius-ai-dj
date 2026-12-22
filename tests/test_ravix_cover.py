@@ -124,6 +124,47 @@ class TextCover(unittest.TestCase):
             client.post("/turns", json={"chat_id": cid, "message": "Спасибо"})
             self.assertEqual(versions[0]["reference_audio"], "45:68")
 
+    def test_without_suggested_backup_only_another_release_of_same_song_is_used(self):
+        class Fallback(Catalog):
+            def search(self, query):
+                queries.append(query)
+                if query != "Frank Sinatra Fly Me to the Moon":
+                    return super().search(query)
+                track, = super().search("Fly Me to the Moon")
+                return [track, dict(track, track_id="2:3", artists=["Other"]),
+                        dict(track, track_id="3:4", title="Other"), dict(track, track_id="45:68")]
+
+            def download(self, track, directory):
+                attempts.append(track["track_id"])
+                if track["track_id"] == "45:67":
+                    raise FileNotFoundError("unavailable")
+                return super().download(track, directory)
+
+        attempts, queries, generator = [], [], Generator()
+        with tempfile.TemporaryDirectory() as root, TestClient(demo(root, generator, catalog=Fallback())) as client:
+            client.post("/login", json={"password":"demo"})
+            cid = client.post("/chats").json()["id"]
+            chat = client.post("/turns", json={"chat_id":cid, "message":"Psychosocial джаз"}).json()
+            self.assertEqual(attempts, ["12:34", "45:67", "45:68"])
+            self.assertEqual(queries.count("Frank Sinatra Fly Me to the Moon"), 1)
+            self.assertNotIn("45:68", json.dumps(chat))
+            self.assertEqual(len(generator.releases), 1)
+
+    def test_tempo_only_prompt_requires_style_before_submission(self):
+        def model(messages, info):
+            if len(messages) == 1:
+                return respond(messages, info)
+            return ModelResponse(parts=[ToolCallPart("cover", dict(
+                src_audio="12:34", reference_audio="45:67", prompt="115 BPM"))])
+
+        generator = Generator()
+        with tempfile.TemporaryDirectory() as root, TestClient(demo(root, generator, model)) as client:
+            client.post("/login", json={"password":"demo"})
+            cid = client.post("/chats").json()["id"]
+            chat = client.post("/turns", json={"chat_id":cid, "message":"Psychosocial 115 BPM"}).json()
+            self.assertIn("звучание", chat["events"][-1]["text"])
+            self.assertFalse(generator.releases)
+
     def test_numeric_tempo_omitted_even_when_requested(self):
         def model(messages, info):
             if len(messages) == 1:

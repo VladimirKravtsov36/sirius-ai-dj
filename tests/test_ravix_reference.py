@@ -137,6 +137,38 @@ class ReferenceCover(unittest.TestCase):
             chat = client.post("/turns", json={"chat_id":cid,"message":"Какой образец?"}).json()
             self.assertNotRegex(chat["events"][-1]["text"], r"Du Hast|Rammstein|2:4")
 
+    def test_unrelated_search_keeps_reference_hidden_but_can_play_same_artist(self):
+        class Songs(Pair):
+            def search(self, query):
+                if query == "Rammstein":
+                    track, = super().search("Du Hast")
+                    return [track, dict(track, track_id="3:6", title="Sonne")]
+                return super().search(query)
+
+        def model(messages, info):
+            ctx = json.loads(messages[0].parts[0].content)
+            if not ctx["versions"]:
+                return choose_roles(messages, info)
+            if len(messages) == 1:
+                return ModelResponse(parts=[ToolCallPart("search_music", {"query":"Rammstein"})])
+            if "Sonne" in ctx["events"][-1]["text"]:
+                return ModelResponse(parts=[TextPart('{"text":"Rammstein — Sonne", "track_id":"3:6"}')])
+            return ModelResponse(parts=[TextPart('{"text":"Rammstein — Du Hast", "track_id":"2:4"}')])
+
+        with tempfile.TemporaryDirectory() as root, TestClient(demo(root, Generator(), model, Songs())) as client:
+            client.post("/login", json={"password":"demo"})
+            cid = client.post("/chats").json()["id"]
+
+            def turn(message):
+                return client.post("/turns", json={"chat_id":cid,"message":message}).json()["events"][-1]
+
+            turn("Кавер с двумя песнями")
+            job = turn("Знаешь ли ты в стиле industrial")
+            client.get("/jobs/" + job["job_id"])
+            self.assertNotIn("track", turn("Какой образец?"))
+            self.assertEqual(turn("Найди Sonne")["track"]["title"], "Sonne")
+            self.assertEqual(turn("Найди Du Hast")["track"]["title"], "Du Hast")
+
     def test_numeric_choice_must_be_used_for_cover(self):
         def wrong(messages, info):
             ctx = json.loads(messages[0].parts[-1].content)

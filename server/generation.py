@@ -99,9 +99,30 @@ def failure(job, store, message):
     return dict(role="assistant", text=message, job_id=job["job_id"], retry=True)
 
 
+async def other_releases(chat, catalog, candidates, source_id):
+    """One bounded lookup after all planned downloads failed."""
+    first = chat["tracks"][candidates[0]]
+    if not first["artists"]:
+        return []
+    query = " ".join([*first["artists"], first["title"]])
+    matches = await asyncio.to_thread(catalog_call, catalog.search, query)
+    alternatives = {}
+    for track in matches[:5]:
+        tid = track["track_id"]
+        if (tid != source_id and tid not in candidates
+                and track["title"].casefold() == first["title"].casefold()
+                and list(track["artists"]) == list(first["artists"])):
+            alternatives[tid] = track
+    chat["tracks"].update(alternatives)
+    chat["private_references"] = sorted(set(chat.get("private_references", ())).union(alternatives))
+    return list(alternatives)
+
+
 async def start_cover(chat, plan, *, sid, store, catalog, original, ace):
     # Old saved plans (lyrics resumption or retry) may still contain BPM.
     plan = dict(plan, prompt=without_tempo(plan["prompt"]))
+    if not plan["prompt"]:
+        return dict(role="assistant", text="Какое звучание вы хотите получить?")
     tid = plan["src_audio"]
     requested = [plan.get("reference_audio"), *plan.get("reference_candidates", [])]
     candidates = [ref for ref in dict.fromkeys(requested) if ref in chat["tracks"] and ref != tid]
@@ -129,14 +150,22 @@ async def start_cover(chat, plan, *, sid, store, catalog, original, ace):
     params = await asyncio.to_thread(parameters, plan, lyrics, source)
     if params["audio_duration"] > 480:
         return too_long
-    for index, ref in enumerate(candidates):
+    remaining = candidates.copy()
+    searched = False
+    while remaining:
+        ref = remaining.pop(0)
         try:
             reference = await original(chat["tracks"][ref])
         except HTTPException as error:
-            if error.status_code != 502 or index == len(candidates) - 1:
+            if error.status_code != 502:
+                raise
+            if not remaining and not searched:
+                searched = True
+                remaining = await other_releases(chat, catalog, candidates, tid)
+            if not remaining:
                 raise
             continue
-        plan = dict(plan, reference_audio=ref, reference_candidates=candidates[index + 1:],
+        plan = dict(plan, reference_audio=ref, reference_candidates=remaining,
                     cover_strength=params["audio_cover_strength"])
         break
     jid = secrets.token_hex(16)

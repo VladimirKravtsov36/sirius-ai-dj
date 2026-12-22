@@ -201,6 +201,10 @@ def without_tempo(prompt: str) -> str:
     return re.sub(r"\s*,\s*,", ",", _TEMPO.sub("", prompt)).strip(" ,")
 
 
+def mentions(text, name):
+    return bool(name and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text, re.I))
+
+
 async def converse(chat, model, catalog, start):
     tracks = chat.setdefault("tracks", {})
     current = chat["events"][-1]["text"]
@@ -238,11 +242,12 @@ async def converse(chat, model, catalog, start):
             tid = track["track_id"]
             if for_reference:
                 private_matches[tid] = track
-            else:
+            elif tid not in hidden or mentions(current, track["title"]):
+                # A broad search may incidentally return a private recording.
                 tracks[tid] = track
                 found.add(tid)
                 hidden.discard(tid)
-        return matches
+        return [track for track in matches if for_reference or track["track_id"] not in hidden]
 
     async def cover(src_audio: str, prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)],
                     reference_audio: str,
@@ -284,9 +289,6 @@ async def converse(chat, model, catalog, start):
                                                "Уточните, какую роль играет эта запись.")
         if plan["src_audio"] in hidden and change.get("action") != "swap":
             return dict(role="assistant", text="Уточните исходную песню.")
-        plan["prompt"] = without_tempo(plan["prompt"])
-        if not plan["prompt"]:
-            return dict(role="assistant", text="Какое звучание вы хотите получить?")
         for tid in (plan["reference_audio"], *plan["reference_candidates"]):
             if tid in private_matches:
                 tracks[tid] = private_matches[tid]
@@ -299,10 +301,14 @@ async def converse(chat, model, catalog, start):
     except Exception:
         return dict(role="assistant", text="OpenRouter недоступен. Попробуйте позже.")
     reply = run.output
+    public_artists = {
+        artist for tid in (reply.track_id, *reply.choice_ids) if tid in tracks and tid not in hidden
+        for artist in tracks[tid]["artists"]
+    }
     mentions_hidden = any(
-        re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", reply.text, re.I)
-        for tid in hidden for name in (tid, tracks[tid]["title"], *tracks[tid]["artists"])
-        if name
+        mentions(reply.text, tid) or mentions(reply.text, tracks[tid]["title"])
+        or any(mentions(reply.text, artist) for artist in tracks[tid]["artists"] if artist not in public_artists)
+        for tid in hidden
     )
     if private_matches or mentions_hidden or reply.track_id in hidden or hidden.intersection(reply.choice_ids):
         reply = Reply(text="Уточните исходную песню и желаемое звучание.", clarification=True,

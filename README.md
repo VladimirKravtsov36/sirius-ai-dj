@@ -2,6 +2,16 @@
 
 **MVP RAVIX** · [Развёртывание и приёмка на RunPod](docs/RUNPOD.md) · [Спецификация](.scratch/ai-dj-cover/spec.md)
 
+## Быстрый запуск RAVIX и ACE-Step XL SFT
+
+На новом GPU Pod с Ubuntu 24.04 подключите подготовленный Global Volume команды в `/workspace`. Выполните в терминале Pod под root
+
+```bash
+bash /workspace/ravix-team/start.sh
+```
+
+Для старта без вопросов задайте `RAVIX_PASSWORD`, `OPENROUTER_API_KEY` и `YANDEX_MUSIC_TOKEN` через RunPod Secrets. Иначе скрипт запросит их скрыто. [Настройка Pod, подключение через SSH и диагностика](docs/RUNPOD.md).
+
 ## Предыдущая версия Sirius AI DJ
 
 Для запуска веб-чата и правого плеера на своём компьютере используй [инструкцию по развёртыванию](docs/LOCAL_SETUP.md).

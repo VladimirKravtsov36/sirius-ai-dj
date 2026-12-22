@@ -93,7 +93,11 @@ async def start_cover(chat, plan, *, sid, store, catalog, original, ace):
     if not lyrics:
         lyrics = clean_lyrics(await asyncio.to_thread(catalog_call, catalog.lyrics, tid))
         if not lyrics:
-            return dict(role="assistant", text="Не нашёл слова песни. Вставьте их в чат.",
+            chat["awaiting_lyrics"] = plan
+            chat.pop("choices", None)
+            chat.pop("draft", None)
+            return dict(role="assistant", text=f'Не нашёл слова песни «{chat["tracks"][tid]["title"]}». '
+                                               'Вставьте их в чат одним сообщением.',
                         status="needs_input", reason="lyrics_missing")
         store.save_lyrics(tid, lyrics)
     if not ace or not ace.key:

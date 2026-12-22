@@ -100,7 +100,7 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
         return chat
 
     def public(chat):
-        return {key: value for key, value in chat.items() if key != "jobs"}
+        return {key: value for key, value in chat.items() if key not in {"jobs", "awaiting_lyrics"}}
 
     @app.get("/chats/{cid}")
     async def read(cid: str, sid=Depends(session)):
@@ -122,13 +122,18 @@ def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None)
                 chat["title"] = text[:60]
             chat["events"].append(dict(role="user", text=text))
             try:
-                if model is None:
-                    raise RuntimeError("Missing OpenRouter configuration")
                 async def start(plan):
                     return await start_cover(chat, plan, sid=sid, store=store, catalog=catalog,
                                              original=original, ace=ace)
 
-                event = await converse(chat, model, catalog, start)
+                if plan := chat.pop("awaiting_lyrics", None):
+                    chat["events"][-1]["kind"] = "lyrics"
+                    store.save_lyrics(plan["src_audio"], text, sid)
+                    event = await start(plan)
+                elif model is not None:
+                    event = await converse(chat, model, catalog, start)
+                else:
+                    event = dict(role="assistant", text="OpenRouter не настроен.")
             except HTTPException as error:
                 event = dict(role="assistant", text=error.detail)
             except CatalogError as exc:

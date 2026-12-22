@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from server.music import CatalogError, Yandex, converse, openrouter, prepare_track
 from server.cover_storage import Storage
+from server.generation import Ace, poll, start_cover
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 
@@ -28,10 +29,11 @@ class Turn(BaseModel):
 def configured_app():
     return create_app(Path(os.environ["RAVIX_DATA"]), os.environ["RAVIX_PASSWORD"],
                       model=openrouter(key) if (key := os.getenv("OPENROUTER_API_KEY")) else None,
+                      ace=Ace(os.getenv("ACESTEP_API_KEY"), Path(os.getenv("ACESTEP_TMPDIR", "/tmp"))),
                       catalog=Yandex(os.getenv("YANDEX_MUSIC_TOKEN")))
 
 
-def create_app(root: Path, password: str, *, model=None, catalog=None):
+def create_app(root: Path, password: str, *, model=None, catalog=None, ace=None):
     if not password.strip():
         raise ValueError("Set RAVIX_PASSWORD")
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -96,9 +98,12 @@ def create_app(root: Path, password: str, *, model=None, catalog=None):
         chats[sid, cid] = chat
         return chat
 
+    def public(chat):
+        return {key: value for key, value in chat.items() if key != "jobs"}
+
     @app.get("/chats/{cid}")
     async def read(cid: str, sid=Depends(session)):
-        return owned(sid, cid)
+        return public(owned(sid, cid))
 
     @app.post("/turns")
     async def turn(data: Turn, sid=Depends(session)):
@@ -106,7 +111,7 @@ def create_app(root: Path, password: str, *, model=None, catalog=None):
         text = data.message.strip()
         if not text:
             raise HTTPException(422, "Введите сообщение")
-        if data.chat_id in writing:
+        if data.chat_id in writing or chat.get("active_job"):
             raise HTTPException(409, "Дождитесь ответа")
         writing.add(data.chat_id)
         try:
@@ -116,7 +121,13 @@ def create_app(root: Path, password: str, *, model=None, catalog=None):
             try:
                 if model is None:
                     raise RuntimeError("Missing OpenRouter configuration")
-                event = await converse(chat, model, catalog)
+                async def start(plan):
+                    return await start_cover(chat, plan, sid=sid, store=store, catalog=catalog,
+                                             original=original, ace=ace)
+
+                event = await converse(chat, model, catalog, start)
+            except HTTPException as error:
+                event = dict(role="assistant", text=error.detail)
             except CatalogError as exc:
                 event = dict(role="assistant", text=str(exc))
             except Exception:
@@ -124,7 +135,7 @@ def create_app(root: Path, password: str, *, model=None, catalog=None):
             chat["events"].append(event)
             chat["updated"] = time.time()
             store.save_chat(sid, data.chat_id, chat)
-            return chat
+            return public(chat)
         finally:
             writing.discard(data.chat_id)
 
@@ -143,10 +154,28 @@ def create_app(root: Path, password: str, *, model=None, catalog=None):
         except Exception:
             raise HTTPException(502, "Не удалось подготовить запись") from None
 
+    polling = asyncio.Lock()
+
+    @app.get("/jobs/{jid}")
+    async def check_job(jid: str, sid=Depends(session)):
+        for (owner, _), chat in chats.items():
+            if owner == sid and jid in chat.get("jobs", {}):
+                job = chat["jobs"][jid]
+                async with polling:
+                    if job["status"] == "running":
+                        await poll(chat, job, sid, store, ace)
+                return dict(job_id=jid, status=job["status"], result_audio_id=job.get("result_audio_id"))
+        raise HTTPException(404, "Задание не найдено")
+
     @app.get("/audio/{audio_id}")
     async def audio(audio_id: str, sid=Depends(session)):
         for (owner, _), chat in chats.items():
-            if owner == sid and audio_id in chat.get("audio", {}):
+            if owner != sid:
+                continue
+            for job in chat.get("jobs", {}).values():
+                if job.get("result_audio_id") == audio_id:
+                    return FileResponse(store.get_generation(job["job_id"]), media_type="audio/wav")
+            if audio_id in chat.get("audio", {}):
                 track = chat["tracks"][chat["audio"][audio_id]]
                 return FileResponse(await original(track), media_type="audio/wav")
         raise HTTPException(404, "Запись не найдена")

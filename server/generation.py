@@ -1,0 +1,146 @@
+"""One-shot submission and observation of an ACE-Step cover."""
+import asyncio
+import json
+import re
+import secrets
+import shutil
+import wave
+from pathlib import Path
+
+import httpx
+from langdetect import DetectorFactory, LangDetectException, detect
+
+from agent.acestep import clean_lyrics, normalize_language, validate_cover_audio
+from server.music import catalog_call
+
+DetectorFactory.seed = 0
+
+
+class Ace:
+    def __init__(self, key, directory: Path, transport=None):
+        self.key = key
+        self.directory = directory.resolve()
+        self.transport = transport
+
+    def client(self):
+        return httpx.AsyncClient(base_url="http://127.0.0.1:18001", trust_env=False,
+                                 headers={"Authorization": f"Bearer {self.key}"},
+                                 transport=self.transport, timeout=30)
+
+    def stage(self, job_id, source):
+        directory = self.directory / ("ravix-" + job_id)
+        directory.mkdir(mode=0o700)
+        return str(shutil.copyfile(source, directory / "source.wav"))
+
+    def cleanup(self, job_id):
+        shutil.rmtree(self.directory / ("ravix-" + job_id), ignore_errors=True)
+
+    async def result(self, task_id):
+        async with self.client() as client:
+            response = await client.post("/query_result", json={"task_id_list": [task_id]})
+            item = response.raise_for_status().json()["data"][0]
+            if item["task_id"] != task_id:
+                raise ValueError("Unexpected task")
+            if item["status"] == 0:
+                return None
+            if item["status"] != 1:
+                raise ValueError("ACE-Step failed")
+            url = json.loads(item["result"])[0]["file"]
+            if not url.startswith("/v1/audio?path="):
+                raise ValueError("Invalid audio path")
+            return (await client.get(url)).raise_for_status().content
+
+    async def submit(self, job, source, lyrics):
+        path = await asyncio.to_thread(self.stage, job["job_id"], source)
+        payload = dict(job["params"], lyrics=lyrics, src_audio_path=path)
+        async with self.client() as client:
+            response = await client.post("/release_task", json=payload)
+            task_id = response.raise_for_status().json()["data"]["task_id"]
+            if not isinstance(task_id, str) or not task_id:
+                raise ValueError("Missing task ID")
+            return task_id
+
+
+def parameters(plan, lyrics, source):
+    try:
+        lang = detect(lyrics)
+    except LangDetectException:
+        lang = None
+    with wave.open(str(source)) as audio:
+        duration = audio.getnframes() / audio.getframerate()
+    tempo = re.search(r"\b([1-9]\d{1,2})\s*bpm\b", plan["prompt"], re.I)
+    return dict(model="acestep-v15-xl-sft", task_type="cover", prompt=plan["prompt"],
+                audio_cover_strength=plan["cover_strength"], vocal_language=normalize_language(lang, lyrics),
+                audio_duration=duration, bpm=int(tempo[1]) if tempo else 120, inference_steps=50,
+                batch_size=1, use_random_seed=False, seed=secrets.randbelow(2**31), audio_format="wav",
+                thinking=False, use_cot_caption=False, use_cot_language=False, use_format=False)
+
+
+async def start_cover(chat, plan, *, sid, store, catalog, original, ace):
+    tid = plan["src_audio"]
+    if tid not in chat["tracks"] or plan["reference_audio"] is not None:
+        return dict(role="assistant", text="Уточните исходную запись.")
+    too_long = dict(role="assistant", text="ACE-Step поддерживает песни длительностью до 8 минут.")
+    if (chat["tracks"][tid].get("duration_ms") or 0) > 480000:
+        return too_long
+    lyrics = store.get_lyrics(tid, sid) or store.get_lyrics(tid)
+    if not lyrics:
+        lyrics = clean_lyrics(await asyncio.to_thread(catalog_call, catalog.lyrics, tid))
+        if not lyrics:
+            return dict(role="assistant", text="Не нашёл слова песни. Вставьте их в чат.",
+                        status="needs_input", reason="lyrics_missing")
+        store.save_lyrics(tid, lyrics)
+    if not ace or not ace.key:
+        return dict(role="assistant", text="ACE-Step не настроен.")
+    source = await original(chat["tracks"][tid])
+    params = await asyncio.to_thread(parameters, plan, lyrics, source)
+    if params["audio_duration"] > 480:
+        return too_long
+    jid = secrets.token_hex(16)
+    job = dict(job_id=jid, plan=plan, params=params, status="submitting")
+    chat.setdefault("jobs", {})[jid] = job
+    store.save_chat(sid, chat["id"], chat)
+    try:
+        job["task_id"] = await ace.submit(job, source, lyrics)
+    except Exception:
+        job["status"] = "unknown"
+        return dict(role="assistant", text="Не удалось подтвердить запуск ACE-Step.")
+    job["status"] = "running"
+    chat["active_job"] = jid
+    chat["selected_id"] = tid
+    chat.pop("choices", None)
+    chat.pop("draft", None)
+    store.save_chat(sid, chat["id"], chat)
+    store.save_generation(job)
+    return dict(role="assistant", text="Создаю новую версию трека…", job_id=jid)
+
+
+async def poll(chat, job, sid, store, ace):
+    jid = job["job_id"]
+    try:
+        data = await ace.result(job["task_id"])
+        if data is None:
+            return
+        await asyncio.to_thread(validate_cover_audio, data, expected_duration_s=job["params"]["audio_duration"],
+                                expected_sample_rate=48000)
+    except httpx.TransportError:
+        return
+    except Exception:
+        job["status"] = "failed"
+        event = dict(role="assistant", text="ACE-Step не смог создать кавер.", job_id=jid)
+        store.save_generation(job)
+    else:
+        audio_id = secrets.token_hex(16)
+        job.update(status="done", result_audio_id=audio_id)
+        await asyncio.to_thread(store.save_generation, job, data)
+        track = chat["tracks"][job["plan"]["src_audio"]]
+        event = dict(role="assistant", text="Кавер готов", track=track, job_id=jid, audio_id=audio_id)
+    chat.pop("active_job", None)
+    for entry in chat["events"]:
+        if entry.get("job_id") == jid:
+            entry.update(event)
+            break
+    else:
+        chat["events"].append(event)
+    store.save_chat(sid, chat["id"], chat)
+    ace.cleanup(jid)

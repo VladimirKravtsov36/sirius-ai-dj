@@ -81,8 +81,26 @@ function render(chat) {
   }
   renderPlayer(chat);
   messages.scrollTop = messages.scrollHeight;
-  input.disabled = $('.send').disabled = false;
+  input.disabled = $('.send').disabled = Boolean(chat.active_job);
+  if (chat.active_job) watch(chat, revision);
   list();
+}
+
+function watch(chat, current) {
+  setTimeout(async () => {
+    if (revision !== current) return;
+    try {
+      const job = await api('/jobs/' + chat.active_job);
+      if (job.status !== 'running') {
+        const updated = await api('/chats/' + chat.id);
+        if (revision === current) render(updated);
+        return;
+      }
+    } catch (error) {
+      if (dialog.open) return;
+    }
+    watch(chat, current);
+  }, 2500);
 }
 
 async function openChat(id) {
@@ -151,12 +169,13 @@ function renderPlayer(chat) {
   $('#result').classList.toggle('show', !!playlist.length);
   $('.content-grid').classList.toggle('player-active', !!playlist.length);
   $('#prevTrackBtn').hidden = $('#nextTrackBtn').hidden = playlist.length < 2;
-  $('#downloadBtn').hidden = true;
+
   selectTrack(playlist.at(-1));
 }
 function selectTrack(event) {
   if (selected?.audio_id === event?.audio_id) return;
   selected = event;
+  $('#downloadBtn').hidden = !event?.job_id;
   audio.pause();
   audio.removeAttribute('src');
   if (event) {
@@ -167,6 +186,13 @@ function selectTrack(event) {
   audio.load();
   progress();
 }
+$('#downloadBtn').onclick = () => {
+  if (!selected?.job_id) return;
+  const link = document.createElement('a');
+  link.href = audio.src;
+  link.download = selected.track.title + ' — ' + selected.audio_id + '.wav';
+  link.click();
+};
 function play() {
   audio.play().catch(error => {
     if (error.name !== 'AbortError') notify(new Error('Не удалось воспроизвести запись. Проверьте доступ к аудио.'));

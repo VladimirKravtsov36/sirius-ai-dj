@@ -76,11 +76,14 @@ def parameters(plan, lyrics, source):
     with wave.open(str(source)) as audio:
         duration = audio.getnframes() / audio.getframerate()
     tempo = re.search(r"\b([1-9]\d{1,2})\s*bpm\b", plan["prompt"], re.I)
-    return dict(model="acestep-v15-xl-sft", task_type="cover", prompt=plan["prompt"],
+    params = dict(model="acestep-v15-xl-sft", task_type="cover", prompt=plan["prompt"],
                 audio_cover_strength=plan["cover_strength"], vocal_language=normalize_language(lang, lyrics),
-                audio_duration=duration, bpm=int(tempo[1]) if tempo else 120, inference_steps=50,
+                audio_duration=duration, inference_steps=50, shift=1.0,
                 batch_size=1, use_random_seed=False, seed=secrets.randbelow(2**31), audio_format="wav",
                 thinking=False, use_cot_caption=False, use_cot_language=False, use_format=False)
+    if tempo:
+        params["bpm"] = int(tempo[1])
+    return params
 
 
 def unconfirmed(job, store):

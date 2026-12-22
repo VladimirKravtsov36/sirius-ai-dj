@@ -68,12 +68,32 @@ class TextCover(unittest.TestCase):
             chat = client.post("/turns", json={"chat_id":cid,"message":"Psychosocial в стиле джаз"}).json()
             self.assertIn("job_id", chat["events"][-1], chat)
             payload, = generator.releases
+            self.assertNotIn("bpm", payload)
+            self.assertEqual(payload["shift"], 1)
             self.assertEqual(payload["audio_cover_strength"], 0)
             self.assertEqual(payload["vocal_language"], "en")
             self.assertEqual(payload["lyrics"], Catalog().lyrics("12:34"))
             self.assertNotIn("reference_audio_path", payload)
             self.assertEqual(payload["task_type"], "cover")
             self.assertNotIn(root, json.dumps(chat))
+
+    def test_tempo_only_when_requested(self):
+        def model(messages, info):
+            if len(messages) == 1:
+                return respond(messages, info)
+            return ModelResponse(parts=[ToolCallPart("cover", dict(
+                src_audio="12:34", prompt="Swing jazz, 115 BPM, muted trumpet"))])
+
+        for request, expected in [("джаз", None), ("джаз 98 BPM", 98), ("джаз 102 удара в минуту", 102)]:
+            generator = Generator()
+            with tempfile.TemporaryDirectory() as root, TestClient(demo(root, generator, model)) as client:
+                client.post("/login", json={"password": "demo"})
+                cid = client.post("/chats").json()["id"]
+                client.post("/turns", json={"chat_id": cid, "message": "Psychosocial в стиле " + request})
+                payload, = generator.releases
+                self.assertEqual(payload.get("bpm"), expected)
+                self.assertNotIn("115 BPM", payload["prompt"])
+                self.assertIn("muted trumpet", payload["prompt"])
 
     def test_browser_wait_play_download(self):
         generator = Generator()

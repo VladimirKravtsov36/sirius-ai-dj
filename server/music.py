@@ -112,6 +112,7 @@ def versions(chat):
     return [
         dict(job["plan"], version=job["version"], **{
             key: job["params"][key] for key in ("seed", "bpm", "vocal_language", "audio_duration")
+            if key in job["params"]
         })
         for job in chat.get("jobs", {}).values() if job.get("version") and job["status"] == "done"
     ]
@@ -129,8 +130,9 @@ versions — рецепты удачных каверов. Для доработ
 COVER_INSTRUCTIONS = """
 При явной просьбе сделать кавер всей песни с известным стилем и выбранным исходником
 сразу вызови cover один раз. Для поиска или неоднозначного запроса cover не вызывай.
-Составь полный английский prompt со стилем, настроением, инструментами, вокалом и указанным
-темпом в BPM. Сохрани слова и язык. Силу сходства cover_strength выбери по смыслу
+Составь полный английский prompt со стилем, настроением, инструментами, вокалом.
+Не придумывай BPM. Указывай число только по явной просьбе пользователя или при сохранении
+явно заданного темпа выбранной версии. При просьбе без BPM убери число. Сохрани слова и язык. Силу сходства cover_strength выбери по смыслу
 (смелая версия 0.25, обычная 0.5, близкая к исходнику 0.8). Для описания reference_audio=null.
 В просьбе «A в стиле B», где B — песня, A задаёт исходник src_audio, B — референс
 reference_audio. Для каждой неизвестной песни отдельно вызови search_music, для известных
@@ -189,6 +191,30 @@ def role_change(chat, history):
         else:
             return draft
     return {}
+
+
+_TEMPO = re.compile(r"\b([1-9]\d{1,2})\s*(?:bpm|бпм|уд(?:аров|ара|ар)?[./ ]+(?:в )?мин(?:уту)?)\b", re.I)
+
+
+def apply_tempo(plan, current, draft, history):
+    # The model can invent a number even when instructed to leave tempo open.
+    prompt = plan["prompt"]
+    requested = _TEMPO.search(current)
+    if not requested and isinstance(draft, str):
+        requested = _TEMPO.search(draft)
+    suggested = _TEMPO.search(prompt)
+    if re.search(r"без (?:bpm|бпм|темпа)|no bpm|without bpm", current, re.I):
+        requested = None
+    elif not requested and suggested and any(
+        v["src_audio"] == plan["src_audio"] and v.get("bpm") == int(suggested[1])
+        for v in history
+    ):
+        requested = suggested
+    if suggested:
+        prompt = re.sub(r"\s*,\s*,", ",", _TEMPO.sub("", prompt)).strip(" ,")
+    if requested:
+        prompt = f"{prompt}, {requested[1]} BPM"
+    plan["prompt"] = prompt
 
 
 async def converse(chat, model, catalog, start):
@@ -256,6 +282,7 @@ async def converse(chat, model, catalog, start):
         if chosen and chosen not in roles:
             return dict(role="assistant", text=f"Вы выбрали {describe(tracks[chosen])}. "
                                                "Уточните, какую роль играет эта запись.")
+        apply_tempo(plan, current, chat.get("draft"), history)
         return await start(plan)
     except CatalogError:
         raise

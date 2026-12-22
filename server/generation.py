@@ -2,7 +2,6 @@
 import asyncio
 from copy import deepcopy
 import json
-import re
 import secrets
 import shutil
 import wave
@@ -13,7 +12,7 @@ from fastapi import HTTPException
 from langdetect import DetectorFactory, LangDetectException, detect
 
 from agent.acestep import CoverAudioError, clean_lyrics, normalize_language, validate_cover_audio
-from server.music import catalog_call, original_id
+from server.music import catalog_call, original_id, without_tempo
 
 DetectorFactory.seed = 0
 
@@ -32,10 +31,10 @@ class Ace:
     def stage(self, job_id, source, reference):
         directory = self.directory / ("ravix-" + job_id)
         directory.mkdir(mode=0o700)
-        paths = {"src_audio_path": str(shutil.copyfile(source, directory / "source.wav"))}
-        if reference is not None:
-            paths["reference_audio_path"] = str(shutil.copyfile(reference, directory / "reference.wav"))
-        return paths
+        return {
+            "src_audio_path": str(shutil.copyfile(source, directory / "source.wav")),
+            "reference_audio_path": str(shutil.copyfile(reference, directory / "reference.wav")),
+        }
 
     def cleanup(self, job_id):
         shutil.rmtree(self.directory / ("ravix-" + job_id), ignore_errors=True)
@@ -57,9 +56,11 @@ class Ace:
                 raise ValueError("Invalid audio path")
             return (await client.get(url)).raise_for_status().content
 
-    async def submit(self, job, source, lyrics, reference=None):
+    async def submit(self, job, source, lyrics, reference):
         paths = await asyncio.to_thread(self.stage, job["job_id"], source, reference)
         payload = dict(job["params"], lyrics=lyrics, **paths)
+        # Keep the measured duration for validation. ACE derives timing from the source.
+        payload.pop("audio_duration")
         async with self.client() as client:
             response = await client.post("/release_task", json=payload)
             task_id = response.raise_for_status().json()["data"]["task_id"]
@@ -75,15 +76,14 @@ def parameters(plan, lyrics, source):
         lang = None
     with wave.open(str(source)) as audio:
         duration = audio.getnframes() / audio.getframerate()
-    tempo = re.search(r"\b([1-9]\d{1,2})\s*bpm\b", plan["prompt"], re.I)
-    params = dict(model="acestep-v15-xl-sft", task_type="cover", prompt=plan["prompt"],
-                audio_cover_strength=plan["cover_strength"], vocal_language=normalize_language(lang, lyrics),
-                audio_duration=duration, inference_steps=50, shift=1.0,
-                batch_size=1, use_random_seed=False, seed=secrets.randbelow(2**31), audio_format="wav",
-                thinking=False, use_cot_caption=False, use_cot_language=False, use_format=False)
-    if tempo:
-        params["bpm"] = int(tempo[1])
-    return params
+    return dict(
+        model="acestep-v15-xl-sft", task_type="cover", audio_cover_strength=0.8,
+        cover_noise_strength=0, inference_steps=50, guidance_scale=7, shift=1,
+        instrumental=False, thinking=False, use_format=False, use_cot_caption=False,
+        use_cot_language=False, use_random_seed=False, seed=20261219, batch_size=1,
+        audio_format="wav", prompt=plan["prompt"], vocal_language=normalize_language(lang, lyrics),
+        audio_duration=duration,
+    )
 
 
 def unconfirmed(job, store):
@@ -99,11 +99,14 @@ def failure(job, store, message):
     return dict(role="assistant", text=message, job_id=job["job_id"], retry=True)
 
 
-async def start_cover(chat, plan, *, sid, store, catalog, original, ace, retry=None):
+async def start_cover(chat, plan, *, sid, store, catalog, original, ace):
+    # Old saved plans (lyrics resumption or retry) may still contain BPM.
+    plan = dict(plan, prompt=without_tempo(plan["prompt"]))
     tid = plan["src_audio"]
-    ref = plan["reference_audio"]
-    if ref is not None and (ref not in chat["tracks"] or ref == tid):
-        return dict(role="assistant", text="Какую другую запись использовать как образец?")
+    requested = [plan.get("reference_audio"), *plan.get("reference_candidates", [])]
+    candidates = [ref for ref in dict.fromkeys(requested) if ref in chat["tracks"] and ref != tid]
+    if not candidates:
+        return dict(role="assistant", text="Не удалось подобрать образец. Уточните желаемое звучание.")
     if tid not in chat["tracks"]:
         return dict(role="assistant", text="Уточните исходную запись.")
     too_long = dict(role="assistant", text="ACE-Step поддерживает песни длительностью до 8 минут.")
@@ -123,10 +126,19 @@ async def start_cover(chat, plan, *, sid, store, catalog, original, ace, retry=N
     if not ace or not ace.key:
         return dict(role="assistant", text="ACE-Step не настроен.")
     source = await original(chat["tracks"][tid])
-    reference = await original(chat["tracks"][ref]) if ref is not None else None
-    params = retry["params"] if retry else await asyncio.to_thread(parameters, plan, lyrics, source)
+    params = await asyncio.to_thread(parameters, plan, lyrics, source)
     if params["audio_duration"] > 480:
         return too_long
+    for index, ref in enumerate(candidates):
+        try:
+            reference = await original(chat["tracks"][ref])
+        except HTTPException as error:
+            if error.status_code != 502 or index == len(candidates) - 1:
+                raise
+            continue
+        plan = dict(plan, reference_audio=ref, reference_candidates=candidates[index + 1:],
+                    cover_strength=params["audio_cover_strength"])
+        break
     jid = secrets.token_hex(16)
     job = dict(job_id=jid, plan=plan, params=params, status="submitting")
     chat.setdefault("jobs", {})[jid] = job

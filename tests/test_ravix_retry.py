@@ -35,6 +35,7 @@ class Retry(unittest.TestCase):
             self.assertEqual(client.post("/turns", json=retry).status_code, 409)
             first, second = gen.releases
             self.assertNotEqual(first.pop("src_audio_path"), second.pop("src_audio_path"))
+            self.assertNotEqual(first.pop("reference_audio_path"), second.pop("reference_audio_path"))
             self.assertEqual(first, second)
 
     def test_browser_failure_corruption_and_retry(self):

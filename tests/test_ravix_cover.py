@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 from fastapi.testclient import TestClient
 from playwright.sync_api import expect
-from pydantic_ai.messages import ModelResponse, ToolCallPart
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
 from server.ravix import create_app
@@ -16,6 +16,9 @@ from test_ravix_browser import live_browser, send
 
 class Catalog:
     def search(self, query):
+        if query == "Fly Me to the Moon":
+            return [dict(track_id="45:67", title=query, artists=["Frank Sinatra"],
+                         duration_ms=1000, version=None, release="Album")]
         return [dict(track_id="12:34", title="Psychosocial", artists=["Slipknot"],
                      duration_ms=1000, version=None, release="Album")]
 
@@ -30,9 +33,12 @@ class Catalog:
 
 def respond(messages, info):
     if len(messages) == 1:
-        return ModelResponse(parts=[ToolCallPart("search_music", {"query": "Psychosocial"})])
+        return ModelResponse(parts=[
+            ToolCallPart("search_music", {"query": "Psychosocial"}),
+            ToolCallPart("search_music", {"query": "Fly Me to the Moon", "for_reference": True}),
+        ])
     return ModelResponse(parts=[ToolCallPart("cover", dict(src_audio="12:34", prompt="Uptempo jazz",
-                                                          cover_strength=0))])
+                                                          reference_audio="45:67"))])
 
 
 class Generator:
@@ -60,7 +66,7 @@ def demo(root, generator, model=respond, catalog=None):
 
 
 class TextCover(unittest.TestCase):
-    def test_submit_with_original_words_and_zero_strength(self):
+    def test_submit_with_original_words_and_fixed_preset(self):
         generator = Generator()
         with tempfile.TemporaryDirectory() as root, TestClient(demo(root, generator)) as client:
             client.post("/login", json={"password":"demo"})
@@ -68,31 +74,72 @@ class TextCover(unittest.TestCase):
             chat = client.post("/turns", json={"chat_id":cid,"message":"Psychosocial в стиле джаз"}).json()
             self.assertIn("job_id", chat["events"][-1], chat)
             payload, = generator.releases
-            self.assertNotIn("bpm", payload)
-            self.assertEqual(payload["shift"], 1)
-            self.assertEqual(payload["audio_cover_strength"], 0)
-            self.assertEqual(payload["vocal_language"], "en")
-            self.assertEqual(payload["lyrics"], Catalog().lyrics("12:34"))
-            self.assertNotIn("reference_audio_path", payload)
-            self.assertEqual(payload["task_type"], "cover")
+            self.assertTrue(Path(payload.pop("src_audio_path")).is_file())
+            self.assertTrue(Path(payload.pop("reference_audio_path")).is_file())
+            self.assertEqual(payload, dict(
+                model="acestep-v15-xl-sft", task_type="cover", audio_cover_strength=0.8,
+                cover_noise_strength=0, inference_steps=50, guidance_scale=7, shift=1,
+                instrumental=False, thinking=False, use_format=False, use_cot_caption=False,
+                use_cot_language=False, use_random_seed=False, seed=20261219, batch_size=1,
+                audio_format="wav", prompt="Uptempo jazz", vocal_language="en",
+                lyrics=Catalog().lyrics("12:34"),
+            ))
             self.assertNotIn(root, json.dumps(chat))
 
-    def test_tempo_only_when_requested(self):
+    def test_unavailable_reference_is_replaced_before_the_only_submission(self):
+        class Fallback(Catalog):
+            def search(self, query):
+                tracks = super().search(query)
+                if query == "Fly Me to the Moon":
+                    tracks.append(dict(tracks[0], track_id="45:68"))
+                return tracks
+
+            def download(self, track, directory):
+                attempts.append(track["track_id"])
+                if track["track_id"] == "45:67":
+                    raise FileNotFoundError("unavailable")
+                return super().download(track, directory)
+
+        def model(messages, info):
+            context = json.loads(messages[0].parts[-1].content)
+            if context["versions"]:
+                versions.extend(context["versions"])
+                return ModelResponse(parts=[TextPart('{"text":"Готово"}')])
+            if len(messages) == 1:
+                return respond(messages, info)
+            return ModelResponse(parts=[ToolCallPart("cover", dict(
+                src_audio="12:34", prompt="Swing jazz", reference_audio="45:67",
+                reference_candidates=["45:68"]))])
+
+        attempts, versions = [], []
+        generator = Generator()
+        with tempfile.TemporaryDirectory() as root, TestClient(demo(root, generator, model, Fallback())) as client:
+            client.post("/login", json={"password": "demo"})
+            cid = client.post("/chats").json()["id"]
+            chat = client.post("/turns", json={"chat_id": cid, "message": "Psychosocial в стиле джаз"}).json()
+            self.assertEqual(attempts, ["12:34", "45:67", "45:68"])
+            release, = generator.releases
+            self.assertTrue(Path(release["reference_audio_path"]).is_file())
+            self.assertEqual(client.get("/jobs/" + chat["active_job"]).json()["status"], "done")
+            client.post("/turns", json={"chat_id": cid, "message": "Спасибо"})
+            self.assertEqual(versions[0]["reference_audio"], "45:68")
+
+    def test_numeric_tempo_omitted_even_when_requested(self):
         def model(messages, info):
             if len(messages) == 1:
                 return respond(messages, info)
             return ModelResponse(parts=[ToolCallPart("cover", dict(
-                src_audio="12:34", prompt="Swing jazz, 115 BPM, muted trumpet"))])
+                src_audio="12:34", reference_audio="45:67", prompt="Swing jazz, 115 BPM, muted trumpet"))])
 
-        for request, expected in [("джаз", None), ("джаз 98 BPM", 98), ("джаз 102 удара в минуту", 102)]:
+        for request in ["джаз", "джаз 98 BPM", "джаз 102 удара в минуту"]:
             generator = Generator()
             with tempfile.TemporaryDirectory() as root, TestClient(demo(root, generator, model)) as client:
                 client.post("/login", json={"password": "demo"})
                 cid = client.post("/chats").json()["id"]
                 client.post("/turns", json={"chat_id": cid, "message": "Psychosocial в стиле " + request})
                 payload, = generator.releases
-                self.assertEqual(payload.get("bpm"), expected)
-                self.assertNotIn("115 BPM", payload["prompt"])
+                self.assertNotIn("bpm", payload)
+                self.assertNotRegex(payload["prompt"], r"115|98|102|(?i:bpm)")
                 self.assertIn("muted trumpet", payload["prompt"])
 
     def test_browser_wait_play_download(self):

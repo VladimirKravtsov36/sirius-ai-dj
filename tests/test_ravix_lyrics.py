@@ -22,10 +22,10 @@ class Missing(Pair):
 def reference(messages, info):
     ctx = json.loads(messages[0].parts[-1].content)
     if not ctx["tracks"] and len(messages) == 1:
-        return ModelResponse(parts=[ToolCallPart("search_music", {"query": title})
+        return ModelResponse(parts=[ToolCallPart("search_music", {"query": title, "for_reference": title == "Du Hast"})
                                     for title in ("Знаешь ли ты", "Du Hast")])
     return ModelResponse(parts=[ToolCallPart("cover", dict(src_audio="1:3", reference_audio="2:4",
-                                                         prompt="Heavy riffs", cover_strength=.8))])
+                                                         prompt="Heavy riffs"))])
 
 
 class MissingLyrics(unittest.TestCase):

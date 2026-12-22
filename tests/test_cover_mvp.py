@@ -29,3 +29,30 @@ class StorageTests(unittest.TestCase):
             latest = max((Path(tmp) / 'sessions' / session / chat).glob('*.json'))
             latest.write_text('{"events":')
             self.assertEqual(Storage(Path(tmp)).load_chat(session, chat)["events"], ["first"])
+
+
+class Sessions(unittest.TestCase):
+    def test_owner_only_history_survives_restart(self):
+        from server.ravix import create_app
+
+        with tempfile.TemporaryDirectory() as root:
+            def restart():
+                return TestClient(create_app(Path(root), 'пароль'))
+
+            owner = restart()
+            self.assertEqual(owner.get('/chats').status_code, 401)
+            self.assertEqual(owner.post('/login', json={'password': 'wrong'}).status_code, 401)
+            owner.post('/login', json={'password': 'пароль'})
+            first = owner.post('/chats').json()
+            self.assertEqual(first['events'], [])
+            owner.post('/turns', json={'chat_id': first['id'], 'message': 'Музыка'})
+            second = owner.post('/chats').json()
+            other = restart()
+            other.post('/login', json={'password': 'пароль'})
+            self.assertEqual(other.get('/chats').json(), [])
+            target = '/chats/' + first['id']
+            self.assertEqual(other.get(target).status_code, 404)
+            again = restart()
+            again.cookies.update(owner.cookies)
+            self.assertEqual(again.get(target).json()['events'][0]['text'], 'Музыка')
+            self.assertEqual(again.get('/chats/' + second['id']).json()['events'], [])

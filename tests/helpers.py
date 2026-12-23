@@ -53,11 +53,13 @@ class FakeAceStep:
         statuses: tuple[int, ...] = (1,),
         fail_release: str | None = None,
         drop_result_file: bool = False,
+        result_json: str | None = None,
     ) -> None:
         self.wav = wav or make_wav()
         self.statuses = list(statuses)
         self.fail_release = fail_release
         self.drop_result_file = drop_result_file
+        self.result_json = result_json  # сырое поле result: "[null]", "42" и т.п.
         self.release_payloads: list[dict[str, Any]] = []
         self.task_seq = 0
 
@@ -84,8 +86,14 @@ class FakeAceStep:
         if request.method == "POST" and path == "/query_result":
             task_id = json.loads(request.content.decode())["task_id_list"][0]
             status = self.statuses.pop(0) if self.statuses else self.statuses_default
-            result = "[]" if self.drop_result_file else json.dumps(
-                [{"file": "/v1/audio?path=%2Ftmp%2Fgen.wav", "dit_model": COVER_PRESET["model"]}])
+            if self.result_json is not None:
+                result = self.result_json
+            elif self.drop_result_file:
+                result = "[]"
+            else:
+                result = json.dumps(
+                    [{"file": "/v1/audio?path=%2Ftmp%2Fgen.wav",
+                      "dit_model": COVER_PRESET["model"]}])
             return httpx.Response(
                 200, json={"code": 200, "error": None,
                            "data": [{"task_id": task_id, "status": status, "result": result}]})

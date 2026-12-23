@@ -213,7 +213,9 @@ class JobManager:
         if not job.task_id:
             job.task_id = str(job.recipe.get("task_id") or "")
         if not job.task_id:
-            await self._fail(job, "unknown", "task_id не сохранился до перезапуска")
+            # Рецепт running без task_id: задача могла быть принята ACE-Step до
+            # рестарта — unknown, файлы сохранены, повтор запрещён (ревью P1).
+            await self._mark_unknown(job, "unknown", "task_id не сохранился до перезапуска")
             return
         await self._poll_until_done(job)
 
@@ -241,15 +243,18 @@ class JobManager:
     # --- завершение -------------------------------------------------------
     async def _complete(self, job: Job, row: dict[str, Any]) -> None:
         try:
-            # Результат проверяем до индексации: пустой/битый список —
-            # контролируемая ошибка, а не падение фоновой задачи с зависшим слотом.
+            # Результат проверяем до индексации (ревью P1: пустой список и
+            # "[null]" — не падение фоновой задачи, а контролируемая ошибка).
             tracks = json.loads(row.get("result") or "[]")
-            file_query = tracks[0].get("file", "") if isinstance(tracks, list) and tracks else ""
-            if not file_query:
+            file_query = ""
+            if isinstance(tracks, list) and tracks and isinstance(tracks[0], dict):
+                file_query = tracks[0].get("file") or ""
+            if not isinstance(file_query, str) or not file_query:
                 raise AceStepError("bad_result", "ACE-Step не вернул ссылку на аудио")
             audio = await self._ace.download_audio(file_query)
             info = check_wav(audio)
-        except (AceStepError, WavCheckError, ValueError, KeyError, IndexError) as exc:
+        except (AceStepError, WavCheckError, ValueError, KeyError, IndexError,
+                AttributeError) as exc:
             await self._fail(job, getattr(exc, "kind", "wav_rejected"),
                              str(getattr(exc, "detail", "") or exc))
             return

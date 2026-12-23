@@ -242,6 +242,81 @@ async def test_range_reads_only_slice(settings, fake_ace, monkeypatch):
         assert bad.status_code == 416
 
 
+@pytest.mark.anyio
+async def test_null_result_element_frees_slot(settings, fake_ace, monkeypatch):
+    """Ревью 2: result="[null]" → failed, слот свободен, следующая генерация принята."""
+    fake_ace.result_json = "[null]"
+    async with drive_app(settings, fake_ace, monkeypatch) as client:
+        await login_async(client)
+        chat_id = await make_chat_async(client)
+        view = await client.post("/turns",
+                                 json={"chat_id": chat_id, "message": COVER_CMD})
+        job_id = view.json()["active_job"]["job_id"]
+        assert (await wait_job_async(client, job_id))["status"] == "failed"
+
+        # Слот освобождён: следующая генерация принимается и завершается успешно.
+        fake_ace.result_json = None
+        fake_ace.statuses = [1]
+        second = await client.post("/turns",
+                                   json={"chat_id": chat_id, "message": COVER_CMD})
+        assert second.status_code == 200
+        second_job = second.json()["active_job"]["job_id"]
+        assert (await wait_job_async(client, second_job))["status"] == "done"
+
+
+@pytest.mark.anyio
+async def test_resume_running_without_task_id_is_unknown(settings, fake_ace, monkeypatch):
+    """Ревью 2: рецепт running без task_id после рестарта → unknown без повторного запуска."""
+    from ravix.storage.files import Storage
+
+    async with drive_app(settings, fake_ace, monkeypatch) as first:
+        await login_async(first)
+        chat_id = await make_chat_async(first)
+        cookie = first.cookies.get("ravix")
+        sid = cookie
+
+    # Готовим «обломок» рестарта: рецепт running, входные файлы на месте, task_id нет.
+    storage = Storage(settings.data_root)
+    job_id = "job-nottask01"
+    plan = {"src_track_id": "trk-src-ru", "reference_track_id": "trk-ref-jazz",
+            "reference_candidates": [], "prompt": "Jazz trio"}
+    storage.save_generation(job_id, {
+        "job_id": job_id, "sid": sid, "chat_id": chat_id, "plan": plan,
+        "prompt": plan["prompt"], "status": "running", "attempts": 1,
+        "vocal_language": "ru", "lyrics": "слова",
+    })
+    src_track = storage.get_track("trk-src-ru")
+    ref_track = storage.get_track("trk-ref-jazz")
+    job_dir = Path(settings.tmp_root) / f"ravix-{job_id}"
+    job_dir.mkdir(parents=True, exist_ok=True)
+    (job_dir / "source.wav").write_bytes(src_track.audio_path.read_bytes())
+    (job_dir / "reference.wav").write_bytes(ref_track.audio_path.read_bytes())
+    chat = storage.load_chat(sid, chat_id)
+    chat.setdefault("events", []).append(
+        {"type": "cover", "status": "running", "job_id": job_id,
+         "src_track_id": "trk-src-ru", "original_audio_id": "trk-src-ru"})
+    storage.save_chat(sid, chat_id, chat)
+
+    # Рестарт: recover должен пометить unknown, не трогая файлы и не запуская release.
+    async with drive_app(settings, fake_ace, monkeypatch) as second:
+        second.cookies.set("ravix", cookie)
+        row = await wait_job_async(second, job_id)
+        assert row["status"] == "unknown"
+        assert (job_dir / "source.wav").is_file()
+        assert (job_dir / "reference.wav").is_file()
+        assert fake_ace.release_payloads == []  # второй запуск не случился
+
+        retry = await second.post("/turns",
+                                  json={"chat_id": chat_id, "retry_job_id": job_id})
+        assert retry.status_code == 409, retry.text
+        assert len(fake_ace.release_payloads) == 0
+
+        chat_after = (await second.get(f"/chats/{chat_id}")).json()
+        event = next(e for e in chat_after["events"] if e.get("job_id") == job_id)
+        assert event["status"] == "unknown"
+        assert event["retryable"] is False
+
+
 def _client(kwargs, fake_ace):
     kwargs["transport"] = fake_ace.transport()
     return AceStepClient(*("http://ace.test", "k"), **kwargs)

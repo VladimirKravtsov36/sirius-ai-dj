@@ -25,8 +25,12 @@ import { usePlayerCore } from './PlayerContext';
 import { useUI } from './UIContext';
 
 interface ChatFlowValue {
-  /** Отправка сообщения из композера. */
-  sendPrompt(text: string): Promise<void>;
+  /**
+   * Отправка сообщения из композера.
+   * Возвращает true, если сообщение принято (добавлено в чат и запущен диджей);
+   * false — чат занят или сообщение пустое: черновик в композере сохраняется.
+   */
+  sendPrompt(text: string): Promise<boolean>;
   /** Выбор песни из предложенного списка. */
   pickSong(song: Song): void;
   /** Выбранный, но ещё не отправленный аудиофайл. */
@@ -118,13 +122,13 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
   );
 
   const sendPrompt = useCallback(
-    async (text: string) => {
+    async (text: string): Promise<boolean> => {
       const cleaned = (text || '').trim();
       const chatId = chatStore.getActiveChatId();
       const file = attachedFile;
 
-      if (!chatId || ui.pending[chatId]) return; // диджей занят — файл остаётся на месте
-      if (!cleaned && !file) return;
+      if (!chatId || ui.pending[chatId]) return false; // диджей занят — черновик сохраняется
+      if (!cleaned && !file) return false;
 
       let prepared = null;
       if (file) prepared = await prepareAudioFile(file);
@@ -144,6 +148,7 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
 
       setAttachedFile(null);
       askDJ(chatId);
+      return true;
     },
     [askDJ, attachedFile, ui],
   );

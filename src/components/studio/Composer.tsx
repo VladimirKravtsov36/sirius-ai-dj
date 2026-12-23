@@ -1,18 +1,32 @@
 /**
  * Композер чата: поле ввода, скрепка (аудиофайл), отправка.
- * Выбранный файл живёт в ChatFlowContext — чип отображается над полем.
+ *
+ * Поле и вложение очищаются ТОЛЬКО после принятия сообщения (sendPrompt вернул
+ * true). Пока диджей отвечает, Enter и кнопка не стирают черновик — его можно
+ * редактировать и отправить, когда ответ завершится. Занятость показывается
+ * стилем кнопки и подсказкой в поле.
  */
 
 import { memo, useRef, useState, type FormEvent } from 'react';
 import { useChatFlow } from '../../context/ChatFlowContext';
+import { useUI } from '../../context/UIContext';
+import { chatStore, useChatState } from '../../hooks/useChatStore';
 import { IconPaperclip, IconSend } from '../ui/icons';
 import { fmtSize } from '../../utils/format';
 
 export const Composer = memo(function Composer() {
   const { sendPrompt, attachedFile, setAttachedFile } = useChatFlow();
+  const ui = useUI();
+  // Подписка на стор: занятость активного чата должна пересчитываться вовремя.
+  useChatState();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const djBusy = (() => {
+    const chatId = chatStore.getActiveChatId();
+    return !!(chatId && ui.pending[chatId]);
+  })();
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -20,10 +34,8 @@ export const Composer = memo(function Composer() {
     const value = text;
     setBusy(true);
     try {
-      await sendPrompt(value);
-      // Поле очищается только после успешной отправки; если диджей занят,
-      // текст остаётся (как поведение исходника для файла).
-      setText('');
+      const accepted = await sendPrompt(value);
+      if (accepted) setText(''); // чистим только после принятия сообщения
     } finally {
       setBusy(false);
     }
@@ -43,12 +55,17 @@ export const Composer = memo(function Composer() {
       <input
         id="prompt"
         autoComplete="off"
-        placeholder="Опишите, какой микс вы хотите..."
+        placeholder={djBusy ? 'Диджей отвечает — черновик можно отправить позже…' : 'Опишите, какой микс вы хотите...'}
         aria-label="Опишите свой микс"
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
-      <button className="send" aria-label="Отправить" type="submit" disabled={busy}>
+      <button
+        className={`send${djBusy ? ' is-busy' : ''}`}
+        aria-label={djBusy ? 'Диджей отвечает' : 'Отправить'}
+        title={djBusy ? 'Диджей отвечает — отправка будет после завершения' : 'Отправить'}
+        type="submit"
+      >
         <IconSend />
       </button>
       <input

@@ -136,7 +136,7 @@ def llm_app(fake_ace, monkeypatch):
 
     agent = LlmAgent(FunctionModel(ScriptedModel([READY_WITH_REFERENCE])),
                      search=catalog, resolve_audio=resolver, lyrics=lyrics)
-    monkeypatch.setattr(main_module, "build_llm_agent", lambda settings: agent)
+    monkeypatch.setattr(main_module, "build_llm_agent", lambda settings, storage: agent)
     return agent
 
 
@@ -145,7 +145,7 @@ async def drive_llm_app(settings, fake_ace, monkeypatch, agent):
     """Как drive_app, но с LLM-агентом вместо заглушки."""
     import httpx
 
-    monkeypatch.setattr(main_module, "build_llm_agent", lambda s: agent)
+    monkeypatch.setattr(main_module, "build_llm_agent", lambda s, storage: agent)
 
     def patched_client(base_url, api_key, **kwargs):
         kwargs["transport"] = fake_ace.transport()

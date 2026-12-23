@@ -54,6 +54,61 @@ body.page-studio {
   object-fit: cover;
   display: block;
 }
+/* Карточка «Переключайся между чатами»: две плашки-чата и стрелка */
+.ravix-visual-chats {
+  flex-direction: row !important;
+  gap: 14px !important;
+  flex-wrap: wrap;
+}
+.chat-pill {
+  padding: 10px 14px;
+  border: 1px solid rgba(193, 123, 255, 0.32);
+  border-radius: 99px;
+  color: #e9ddf8;
+  font: 500 11px 'Golos Text', sans-serif;
+  background: rgba(45, 34, 69, 0.9);
+  white-space: nowrap;
+}
+.chat-pill.pill-a {
+  transform: rotate(-2deg);
+}
+.chat-pill.pill-b {
+  transform: rotate(2deg);
+  color: #c9a5f4;
+}
+.chat-swap {
+  font-size: 26px;
+  color: #c17bff;
+}
+/* Карточка «Собирай свою коллекцию»: полочка миксов с сердцем */
+.ravix-visual-collection {
+  flex-direction: row !important;
+  gap: 12px !important;
+}
+.col-mini {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(193, 123, 255, 0.3);
+  color: #d9baff;
+  font-size: 19px;
+  background: repeating-radial-gradient(circle, #26203b 0 2px, #111022 3px 5px);
+}
+.col-mini:nth-child(2) {
+  transform: rotate(3deg);
+}
+.col-mini:nth-child(3) {
+  transform: rotate(-2deg);
+}
+.col-heart {
+  position: absolute;
+  right: 20px;
+  top: 20px;
+  color: #c17bff;
+  font-size: 24px;
+}
 .ravix-info-top {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

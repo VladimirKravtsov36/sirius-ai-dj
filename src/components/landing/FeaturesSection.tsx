@@ -73,12 +73,12 @@ export const FeaturesSection = memo(function FeaturesSection() {
       <div className="ravix-info-inner">
         <div className="ravix-info-band">
           <div className="ravix-info-top">
-            <div className="ravix-info-left">
-              <div className="ravix-info-kicker">ВОЗМОЖНОСТИ RAVIX · СЕЙЧАС</div>
-              <h2>
-                Что RAVIX умеет <span>сегодня.</span>
-              </h2>
-            </div>
+          <div className="ravix-info-left">
+            <div className="ravix-info-kicker">УСТРОЙСТВО RAVIX</div>
+            <h2>
+              Как RAVIX <span>работает</span>
+            </h2>
+          </div>
             <div className="ravix-info-right">
               <p className="ravix-info-lead">
                 Всё начинается с твоей идеи. Листай, чтобы посмотреть, что можно сделать в музыкальной
@@ -92,7 +92,7 @@ export const FeaturesSection = memo(function FeaturesSection() {
               </div>
             </div>
           </div>
-        <div className="ravix-feature-grid" aria-label="Возможности RAVIX" ref={gridRef}>
+        <div className="ravix-feature-grid" aria-label="Устройство RAVIX" ref={gridRef}>
           {FEATURES.map((feature, i) => (
             <article className="ravix-feature" key={feature.num}>
               <FeatureVisual index={i} />

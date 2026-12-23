@@ -1,4 +1,4 @@
-/** Декоративные визуалы карточек возможностей (чистая статичная разметка). */
+/** Декоративные визуалы карточек (чистая статичная разметка). */
 
 import { memo } from 'react';
 
@@ -25,30 +25,6 @@ function VisualChat() {
   );
 }
 
-function VisualMix() {
-  return (
-    <div className="ravix-feature-visual ravix-visual-mix">
-      <span className="mix-wave wave-a" />
-      <span className="mix-plus">+</span>
-      <span className="mix-wave wave-b" />
-      <span className="mix-equal">＝</span>
-      <span className="mix-wave wave-c" />
-    </div>
-  );
-}
-
-function VisualTune() {
-  return (
-    <div className="ravix-feature-visual ravix-visual-tune">
-      <span className="tune-knob">♫</span>
-      <span className="tune-line" />
-      <span className="tune-pill">BASS</span>
-      <span className="tune-pill">MOOD</span>
-      <span className="tune-pill">TEMPO</span>
-    </div>
-  );
-}
-
 function VisualSave() {
   return (
     <div className="ravix-feature-visual ravix-visual-save">
@@ -59,10 +35,34 @@ function VisualSave() {
   );
 }
 
-const VISUALS = [VisualSearch, VisualChat, VisualMix, VisualTune, VisualSave] as const;
+/** Новая карточка «Переключайся между чатами»: две плашки-чата и стрелка. */
+function VisualChats() {
+  return (
+    <div className="ravix-feature-visual ravix-visual-chats">
+      <span className="chat-pill pill-a">Lofi · дождливый вечер</span>
+      <span className="chat-swap" aria-hidden="true">
+        ⇄
+      </span>
+      <span className="chat-pill pill-b">Synthwave · ночь</span>
+    </div>
+  );
+}
+
+/** Новая карточка «Собирай свою коллекцию»: полочка миксов с сердцем. */
+function VisualCollection() {
+  return (
+    <div className="ravix-feature-visual ravix-visual-collection">
+      <span className="col-mini">♫</span>
+      <span className="col-mini">♪</span>
+      <span className="col-mini">♫</span>
+      <span className="col-heart">♥</span>
+    </div>
+  );
+}
 
 /** Визуал по номеру карточки (0..4). */
 export const FeatureVisual = memo(function FeatureVisual({ index }: { index: number }) {
+  const VISUALS = [VisualSearch, VisualChat, VisualSave, VisualChats, VisualCollection];
   const Visual = VISUALS[index % VISUALS.length];
   return <Visual />;
 });

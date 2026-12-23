@@ -21,6 +21,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import (HTMLResponse, JSONResponse, PlainTextResponse,
                                Response, FileResponse)
+from fastapi.staticfiles import StaticFiles
 
 from .acestep_client import AceStepClient
 from .agent import Agent, AgentReply, StubAgent
@@ -320,13 +321,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # --- аудио ------------------------------------------------------------
     @app.get("/audio/{audio_id}")
-    async def audio(audio_id: str, request: Request) -> Response:
+    async def audio(audio_id: str, request: Request, download: int = 0) -> Response:
         sid = require_sid(request)
         _check_id(audio_id)
         path = _audio_path(audio_id, sid)
         if path is None:
             raise HTTPException(404, "Аудио не найдено")
         headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600"}
+        if download:
+            # ?download=1 — сохранить файл, а не играть в плеере (план Гоши).
+            headers["Content-Disposition"] = f'attachment; filename="{audio_id}.wav"'
         range_header = request.headers.get("range")
         if not range_header:
             # Полный файл — потоково, без чтения в память.
@@ -354,11 +358,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return track.audio_path
         return None
 
-    # --- статика-заглушка (UI отдельно от меня) ---------------------------
+    # --- статика: собранный SPA (npm run build → dist/) или заглушка ------
+    dist = Path(os.environ.get("RAVIX_DIST", Path(__file__).resolve().parents[1] / "dist"))
+    if dist.is_dir() and (dist / "index.html").is_file():
+        # Монтирование после явных маршрутов: /login, /chats, /turns, /audio
+        # остаются у API; остальное (/, /assets/*, favicon) — SPA.
+        app.mount("/", StaticFiles(directory=dist, html=True), name="spa")
+
     @app.get("/", response_class=HTMLResponse)
     async def index() -> HTMLResponse:
+        built = dist / "index.html"
+        if built.is_file():
+            return FileResponse(built)
         return HTMLResponse("<!doctype html><title>AI DJ RAVIX</title>"
-                            "<h1>AI DJ RAVIX</h1><p>UI в разработке; API — блок 06 доски.</p>")
+                            "<h1>AI DJ RAVIX</h1><p>UI не собран: npm run build.</p>")
 
     @app.get("/ravix.js", response_class=PlainTextResponse)
     async def ravix_js() -> PlainTextResponse:
@@ -385,7 +398,9 @@ def _parse_range(header: str, total: int) -> tuple[int, int]:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    uvicorn.run(create_app(Settings.from_env()), host="127.0.0.1", port=8011, workers=1)
+    host = os.environ.get("RAVIX_HOST", "127.0.0.1")
+    port = int(os.environ.get("RAVIX_PORT", "8011"))
+    uvicorn.run(create_app(Settings.from_env()), host=host, port=port, workers=1)
 
 
 if __name__ == "__main__":

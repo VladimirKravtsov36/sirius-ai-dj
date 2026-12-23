@@ -3,6 +3,10 @@
  * и асинхронный сценарий ответа (thinking → mixing → результат).
  * Вложения (скрепка) живут здесь же: Composer показывает чип,
  * sendPrompt забирает файл к отправке.
+ *
+ * Два режима. Демо (без VITE_API_URL): встроенная логика диджея.
+ * RAVIX (задан VITE_API_URL): POST /turns, опрос чата, пока идёт генерация,
+ * готовые версии попадают в плеер как реальные аудиофайлы (/audio/{id}).
  */
 
 import {
@@ -16,8 +20,11 @@ import {
   type ReactNode,
 } from 'react';
 import { chatStore } from '../hooks/useChatStore';
-import { aiUrl } from '../services/config';
+import { aiUrl, apiUrl } from '../services/config';
 import { askBackend, composeReply, prepareAudioFile, resolveSongs } from '../services/dj';
+import * as ravix from '../services/ravix';
+import { isRavixMode } from '../services/ravix';
+import type { RavixChatView } from '../services/ravix';
 import { rememberAudioUrl } from '../services/audioPlayer';
 import type { Song } from '../types';
 import { songLabel } from '../utils/format';
@@ -48,6 +55,92 @@ export function useChatFlow(): ChatFlowValue {
 
 const GREETING_STEP_DELAY = 900;
 const REPLY_STEP_DELAY = 1900;
+const POLL_INTERVAL_MS = 1500;
+const POLL_MAX_MS = 15 * 60 * 1000; // ACE-Step держит задачу до 10 минут + запас
+
+/** Вход на сервере: живая сессия → сохранённый пароль → запрос у пользователя. */
+async function ensureAuth(): Promise<boolean> {
+  if (await ravix.authenticated()) return true;
+  const stored = ravix.storedPassword();
+  if (stored) {
+    try {
+      await ravix.login(stored);
+      return true;
+    } catch {
+      /* сохранённый пароль не подошёл — спрашиваем заново */
+    }
+  }
+  const entered = window.prompt('Введите пароль сервера RAVIX:');
+  if (!entered) return false;
+  await ravix.login(entered);
+  ravix.storePassword(entered);
+  return true;
+}
+
+function truncate(text: string, limit = 48): string {
+  return text.length > limit ? text.slice(0, limit - 1) + '…' : text;
+}
+
+/** Скольких событий чата мы уже отобразили (ключ в context чата). */
+function seenCount(chatId: string): number {
+  const chat = chatStore.getChat(chatId);
+  const value = chat?.context?.ravixSeen;
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+/** Превращает новые события ravix в сообщения/миксы; true — генерация ещё идёт. */
+function applyEvents(
+  chatId: string,
+  view: RavixChatView,
+  player: ReturnType<typeof usePlayerCore>,
+): boolean {
+  const events = Array.isArray(view.events) ? view.events : [];
+  const seen = seenCount(chatId);
+  const chat = chatStore.getChat(chatId);
+  // Сервер мутирует cover-событие на месте (running → done), поэтому cover
+  // сканируем целиком по сигнатурам; тексты — инкрементально по счётчику.
+  const applied: string[] = Array.isArray(chat?.context?.ravixCoverDone)
+    ? (chat.context.ravixCoverDone as string[])
+    : [];
+
+  for (const event of events) {
+    if (event.type === 'cover') {
+      const signature = `${event.job_id || ''}|${event.ts || 0}|${event.status || ''}`;
+      if (applied.includes(signature)) continue;
+      applied.push(signature);
+      if (event.status === 'needs_input' && event.text) {
+        chatStore.addMessage(chatId, 'bot', event.text);
+      } else if (event.status === 'done' && event.result_audio_id) {
+        const lastUser = (chatStore.getChat(chatId)?.messages || [])
+          .filter((m) => m.role === 'user')
+          .slice(-1)[0];
+        const mix = chatStore.addMix({
+          name: truncate(lastUser ? lastUser.text : 'Новая версия'),
+          source: 'RAVIX · ACE-Step',
+          chatId,
+          audioUrl: ravix.audioUrl(event.result_audio_id),
+          durationSec: null,
+        });
+        if (chatId === chatStore.getActiveChatId() || player.mixIndex < 0) {
+          player.showMixById(mix.id);
+        }
+      } else if (event.status === 'failed' && event.text) {
+        chatStore.addMessage(chatId, 'bot', event.text);
+      }
+      // running: текст «Создаю новую версию…» приходит отдельным assistant-событием
+    }
+  }
+
+  for (const event of events.slice(seen)) {
+    if (event.type === 'assistant' && event.text) {
+      chatStore.addMessage(chatId, 'bot', event.text);
+    }
+    // user: своё сообщение уже добавлено локально при отправке
+  }
+
+  chatStore.updateChatContext(chatId, { ravixSeen: events.length, ravixCoverDone: applied });
+  return view.active_job?.status === 'running';
+}
 
 export function ChatFlowProvider({ children }: { children: ReactNode }) {
   const ui = useUI();
@@ -61,6 +154,58 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
     return () => list.forEach((t) => window.clearTimeout(t));
   }, []);
 
+  /** RAVIX: ход через сервер и опрос, пока задача на GPU не завершится. */
+  const askRavix = useCallback(
+    async (chatId: string, text: string) => {
+      ui.setStage(chatId, 'thinking');
+      chatStore.addMessage(chatId, 'bot', 'Принято! Передал запрос диджею на сервере...');
+      // При 401 — вход и один повтор того же запроса.
+      const call = async <T,>(fn: () => Promise<T>): Promise<T> => {
+        try {
+          return await fn();
+        } catch (error) {
+          if (!(error instanceof ravix.RavixUnauthorized) || !(await ensureAuth())) throw error;
+          return await fn();
+        }
+      };
+      try {
+        const chat = chatStore.getChat(chatId);
+        let rid = typeof chat?.context?.ravixChatId === 'string' ? chat.context.ravixChatId : null;
+        if (!rid) {
+          rid = (await call(() => ravix.createChat())).id;
+          chatStore.updateChatContext(chatId, { ravixChatId: rid });
+        }
+        const view = await call(() => ravix.sendTurn(rid, text));
+        ui.setStage(chatId, 'mixing');
+        const running = applyEvents(chatId, view, player);
+        if (!running) return;
+        const deadline = Date.now() + POLL_MAX_MS;
+        while (Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+          const fresh = await call(() => ravix.getChat(rid));
+          if (!applyEvents(chatId, fresh, player)) return;
+        }
+        chatStore.addMessage(
+          chatId,
+          'bot',
+          'Генерация идёт дольше 15 минут. Загляните в этот чат позже — версия появится здесь.',
+        );
+      } catch (error) {
+        const message =
+          error instanceof ravix.RavixUnauthorized
+            ? 'Нужен вход: обновите страницу и введите пароль сервера.'
+            : error instanceof Error
+              ? error.message
+              : 'Сервер не ответил.';
+        chatStore.addMessage(chatId, 'bot', message);
+      } finally {
+        ui.setStage(chatId, null);
+      }
+    },
+    [player, ui],
+  );
+
+  /** Демо: встроенная логика диджея без сервера (исходный сценарий). */
   const askDJ = useCallback(
     (chatId: string) => {
       const ctx = chatStore.buildContext(chatId); // история ТОЛЬКО этого чата
@@ -147,10 +292,19 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
       if (prepared && msg && prepared.url) rememberAudioUrl(msg.id, prepared.url);
 
       setAttachedFile(null);
+
+      // RAVIX: явный VITE_API_URL или авто-детект (SPA отдан самим сервером).
+      if (apiUrl || (await isRavixMode())) {
+        if (prepared) {
+          ui.notify('Загрузка аудиофайлов серверу RAVIX пока недоступна — отправил только текст.');
+        }
+        void askRavix(chatId, cleaned || (prepared ? 'Аудио: ' + prepared.name : ''));
+        return true;
+      }
       askDJ(chatId);
       return true;
     },
-    [askDJ, attachedFile, ui],
+    [askDJ, askRavix, attachedFile, ui],
   );
 
   const pickSong = useCallback(
@@ -172,9 +326,16 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
         pickedSongs: (chat.context.pickedSongs || []).concat([song]),
       });
       ui.notify('Выбрано: ' + songLabel(song));
+
+      if (apiUrl) {
+        // RAVIX: выбор из списка демо-рекомендаций шлём текстом — агент сам
+        // найдёт запись в Яндекс Музыке и спросит недостающие роли.
+        void askRavix(chatId, `Возьми «${songLabel(song)}» — сделай из неё кавер.`);
+        return;
+      }
       askDJ(chatId);
     },
-    [askDJ, ui],
+    [askDJ, askRavix, ui],
   );
 
   const value = useMemo<ChatFlowValue>(

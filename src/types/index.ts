@@ -56,6 +56,10 @@ export interface Mix {
   chatId: string | null;
   saved: boolean;
   createdAt: number;
+  /** Реальное аудио версии (RAVIX): /audio/{id}; в демо-режиме отсутствует. */
+  audioUrl?: string | null;
+  /** Длительность реального аудио в секундах; null/undefined — демо-микс. */
+  durationSec?: number | null;
 }
 
 export interface AppState {

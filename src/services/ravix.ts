@@ -1,0 +1,137 @@
+/**
+ * Клиент API RAVIX: вход, чаты, ходы диалога, аудио версий.
+ *
+ * Используется, когда задан VITE_API_URL (см. config.ts). Cookie сессии
+ * работает «из коробки»: в девопе — прокси Vite (тот же origin), в проде
+ * SPA отдаёт сам сервер ravix.
+ */
+
+import { apiUrl } from './config';
+
+/** Событие в истории чата ravix (user / assistant / cover). */
+export interface RavixEvent {
+  type?: string;
+  text?: string;
+  status?: string;
+  job_id?: string;
+  result_audio_id?: string;
+  retryable?: boolean;
+  ts?: number;
+  [key: string]: unknown;
+}
+
+/** Снимок чата ravix (ответы GET /chats/{id} и POST /turns). */
+export interface RavixChatView {
+  id: string;
+  title?: string;
+  updated?: number;
+  events: RavixEvent[];
+  active_job?: { job_id: string; status: string } | null;
+}
+
+/** 401 — нет сессии: нужен вход (пароль сервера). */
+export class RavixUnauthorized extends Error {
+  constructor() {
+    super('Требуется вход');
+  }
+}
+
+const PASSWORD_KEY = 'ravix-password';
+
+export function storedPassword(): string {
+  try {
+    return localStorage.getItem(PASSWORD_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function storePassword(password: string): void {
+  try {
+    localStorage.setItem(PASSWORD_KEY, password);
+  } catch {
+    /* приватный режим — пароль не сохраняется, вход на сессию */
+  }
+}
+
+function detailOf(body: unknown): string {
+  const d = (body as { detail?: unknown } | null)?.detail;
+  return typeof d === 'string' ? d : '';
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(apiUrl + path, {
+      credentials: 'same-origin',
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    });
+  } catch {
+    throw new Error('Сервер недоступен — проверьте соединение.');
+  }
+  if (res.status === 401) throw new RavixUnauthorized();
+  const body = (await res.json().catch(() => null)) as unknown;
+  if (!res.ok) throw new Error(detailOf(body) || `Ошибка сервера: ${res.status}`);
+  return body as T;
+}
+
+export async function login(password: string): Promise<void> {
+  await request('/login', { method: 'POST', body: JSON.stringify({ password }) });
+}
+
+/** Есть ли живая сессия: лёгкий запрос списка чатов. */
+export async function authenticated(): Promise<boolean> {
+  try {
+    await request('/chats');
+    return true;
+  } catch (error) {
+    if (error instanceof RavixUnauthorized) return false;
+    throw error; // сеть/сервер — не путаем с «нужен вход»
+  }
+}
+
+export async function createChat(): Promise<{ id: string }> {
+  return request('/chats', { method: 'POST', body: '{}' });
+}
+
+export async function getChat(chatId: string): Promise<RavixChatView> {
+  return request(`/chats/${encodeURIComponent(chatId)}`);
+}
+
+export async function sendTurn(chatId: string, message: string): Promise<RavixChatView> {
+  return request('/turns', {
+    method: 'POST',
+    body: JSON.stringify({ chat_id: chatId, message }),
+  });
+}
+
+/** Повтор неудавшейся генерации теми же параметрами (план Гоши). */
+export async function retryTurn(chatId: string, jobId: string): Promise<RavixChatView> {
+  return request('/turns', {
+    method: 'POST',
+    body: JSON.stringify({ chat_id: chatId, retry_job_id: jobId }),
+  });
+}
+
+/** Потоковое аудио версии; download — сохранить файл (?download=1). */
+export function audioUrl(audioId: string, download = false): string {
+  return `${apiUrl}/audio/${encodeURIComponent(audioId)}${download ? '?download=1' : ''}`;
+}
+
+let modeProbe: Promise<boolean> | null = null;
+
+/**
+ * RAVIX-режим без явного VITE_API_URL (прод: SPA отдаёт сам сервер).
+ * Проба /chats: сервер ravix отвечает JSON (200 или 401), статический хостинг
+ * — HTML/404. Результат кешируется.
+ */
+export function isRavixMode(): Promise<boolean> {
+  if (apiUrl) return Promise.resolve(true);
+  if (!modeProbe) {
+    modeProbe = fetch('/chats', { credentials: 'same-origin' })
+      .then((res) => (res.headers.get('content-type') || '').includes('json'))
+      .catch(() => false);
+  }
+  return modeProbe;
+}

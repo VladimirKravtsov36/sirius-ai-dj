@@ -9,10 +9,12 @@
 |---|---|---|
 | 1 | Подготовить RunPod и GPU | **Done** — Pod 81.27.69.179:33637 (RTX 4090 24 ГБ), Global Volume в `/workspace`, доступ по SSH-ключу |
 | 2 | Развернуть ACE-Step как HTTP-сервис | **Done** — `start.sh turbo`, health на `127.0.0.1:18002`: `models_initialized=true`, `loaded_model=acestep-v15-xl-turbo`, Bearer-ключ `/opt/ace-team/key`, сервис в tmux `ravix-turbo`. Тест генерации пройден (10 с техно → WAV 48 кГц). Полная RAVIX-часть (`start.sh` без аргумента, порт 8011) **не запускалась** — по скоупу нужен только ACE-Step |
-| 3 | Подключить FastAPI и Storage | **в работе** — см. план ниже |
-| 4 | Управлять заданиями генерации | **в работе** — см. план ниже |
+| 3 | Подключить FastAPI и Storage | **Done (23.12)** — сервис `ravix/` на `127.0.0.1:8011` в tmux `ravix-kirill` на pod'е; вход, чаты, снимки, изоляция сессий проверены pytest (29 зелёных) и e2e |
+| 4 | Управлять заданиями генерации | **Done (23.12)** — e2e на pod'е: cover через заглушку → реальная генерация ACE-Step (6,0 с, 48 кГц WAV), `job_id`↔`task_id`, Range/206, рестарт процесса → чат и аудио на месте из снимков |
 
-Файлы деплоя в этой ветке: `RunPod-XL-Turbo.md` (инструкция), `acestep_api_check.py` (smoke-тест API, stdlib-only), `setup_acestep_server.sh` (старый vast.ai-установщик, референс).
+Файлы деплоя в этой ветке: `RunPod-XL-Turbo.md` (инструкция), `acestep_api_check.py` (smoke-тест API, stdlib-only), `setup_acestep_server.sh` (старый vast.ai-установщик, референс). Код сервиса: `ravix/`, `tests/` (29 pytest), `scripts/seed_tracks.py`.
+
+**Развёртывание сервиса на pod'е (e2e):** код в `/workspace/ravix-kirill/`, venv `/opt/ravix-kirill-venv` (fastapi/uvicorn/httpx), данные `/workspace/ravix-kirill/data` (изолированно от общего `/workspace/ravix` пакета RAVIX), лог `/opt/ravix-kirill.log`, tmux-сессия `ravix-kirill`, порт 8011, пароль через `RAVIX_PASSWORD`, ключ ACE-Step читается с pod'а (`/opt/ace-team/key`).
 
 ---
 

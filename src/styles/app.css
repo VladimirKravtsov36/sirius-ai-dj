@@ -27,20 +27,55 @@ body.page-studio {
 }
 
 /* ============================================================================
-   Раздел «Что RAVIX умеет сегодня»: заголовок чуть ниже, подзаголовок слева
-   в три строки, счётчик справа; лента плашек листается колесом мыши
-   (см. FeaturesSection.tsx).
+   Раздел «Что RAVIX умеет сегодня»: слева кикер и заголовок (опущен ниже),
+   справа подзаголовок и счётчик (подняты выше); лента плашек листается
+   колесом мыши (см. FeaturesSection.tsx).
    ============================================================================ */
-.ravix-info-inner > h2 {
-  margin-top: 20px !important;
+.ravix-info-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 56px;
+  align-items: start;
+}
+.ravix-info-left > h2 {
+  margin: 46px 0 12px !important;
+  font: 800 clamp(32px, 5vw, 58px)/1.2 'Unbounded', sans-serif !important;
+  letter-spacing: -.045em !important;
+  max-width: 800px !important;
+  color: #f1edff !important;
+}
+.ravix-info-left h2 span {
+  color: #c17bff;
+}
+.ravix-info-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding-top: 6px;
 }
 .ravix-info-lead {
-  margin-left: auto !important;
   max-width: 310px !important;
   text-align: left !important;
 }
 .ravix-feature-count {
   justify-content: flex-end !important;
+  margin: 20px 0 0 !important;
+}
+.ravix-feature-count i {
+  width: 110px !important;
+}
+@media (max-width: 720px) {
+  .ravix-info-top {
+    grid-template-columns: 1fr;
+  }
+  .ravix-info-left > h2 {
+    margin-top: 16px !important;
+  }
+  .ravix-info-right {
+    align-items: flex-start;
+    padding-top: 0;
+    margin-bottom: 26px;
+  }
 }
 /* Лента без видимого скроллбара, плашки шире — листание колесом мыши
    с плавным догоняющим движением (FeaturesSection.tsx). */

@@ -37,6 +37,24 @@ body.page-studio {
 .ravix-feature-count {
   justify-content: flex-end !important;
 }
+/* Лента без видимого скроллбара, плашки шире, снап мягче —
+   листание колесом мыши реализовано в FeaturesSection.tsx. */
+.ravix-feature-grid {
+  scrollbar-width: none !important;
+  padding: 0 24px 14px !important;
+  scroll-snap-type: x proximity !important;
+}
+.ravix-feature-grid::-webkit-scrollbar {
+  display: none !important;
+}
+.ravix-feature {
+  flex: 0 0 clamp(300px, 36vw, 440px) !important;
+}
+@media (max-width: 720px) {
+  .ravix-feature {
+    flex-basis: min(82vw, 340px) !important;
+  }
+}
 
 /* ============================================================================
    Скроллбар чата в цветах сайта: фиолетовый бегунок на тёмно-синем треке.

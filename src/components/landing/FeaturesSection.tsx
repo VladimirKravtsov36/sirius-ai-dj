@@ -20,7 +20,7 @@ export const FeaturesSection = memo(function FeaturesSection() {
       const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1 && delta > 0;
       if (atStart || atEnd) return;
       e.preventDefault();
-      el.scrollLeft += delta;
+      el.scrollLeft += delta * 1.4; // усилитель: один тик колеса ~150px
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);

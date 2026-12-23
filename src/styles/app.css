@@ -38,7 +38,21 @@ body.page-studio {
   flex-direction: column;
 }
 .ravix-feature-grid {
-  margin-top: auto !important; /* лента и подсказка прижаты к низу экрана — воздух над ними */
+  margin-top: 64px !important; /* лента поднята выше; остаток воздуха уходит под неё */
+  scrollbar-width: none !important;
+  padding: 0 24px 14px !important;
+  scroll-snap-type: none !important;
+}
+/* Первая плашка: зацикленная GIF-анимация промпта */
+.ravix-visual-gif {
+  padding: 0 !important;
+  background: #0b0b18 !important;
+}
+.ravix-visual-gif img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 .ravix-info-top {
   display: grid;

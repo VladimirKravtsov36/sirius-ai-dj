@@ -2,12 +2,15 @@
 
 import { memo } from 'react';
 
+/** Первая карточка: зацикленная GIF-анимация промпта вместо кругов. */
 function VisualSearch() {
   return (
-    <div className="ravix-feature-visual ravix-visual-search">
-      <span className="visual-orbit" />
-      <span className="visual-disc">♫</span>
-      <span className="visual-tag">IDEA IN</span>
+    <div className="ravix-feature-visual ravix-visual-gif">
+      <img
+        src="./assets/prompt-bar.gif"
+        alt="Анимация: опишите, какой микс вы хотите"
+        loading="lazy"
+      />
     </div>
   );
 }

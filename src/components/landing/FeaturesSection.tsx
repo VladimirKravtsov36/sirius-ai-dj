@@ -1,0 +1,64 @@
+/** Секция «О сервисе»: горизонтальная витрина возможностей + как пользоваться. */
+
+import { memo } from 'react';
+import { FEATURES } from './featureContent';
+import { FeatureVisual } from './FeatureVisuals';
+
+export const FeaturesSection = memo(function FeaturesSection() {
+  return (
+    <section className="ravix-about-info" id="aboutInfo" aria-label="О сервисе RAVIX">
+      <div className="ravix-info-inner">
+        <div className="ravix-info-kicker">ВОЗМОЖНОСТИ RAVIX · СЕЙЧАС</div>
+        <h2>
+          Что RAVIX умеет <span>сегодня.</span>
+        </h2>
+        <p className="ravix-info-lead">
+          Всё начинается с твоей идеи. Листай, чтобы посмотреть, что можно сделать в музыкальной
+          студии прямо сейчас.
+        </p>
+        <div className="ravix-feature-count">
+          <span>01</span>
+          <i />
+          <span>05</span>
+          <small>ВОЗМОЖНОСТЕЙ</small>
+        </div>
+        <div className="ravix-feature-grid" aria-label="Возможности RAVIX">
+          {FEATURES.map((feature, i) => (
+            <article className="ravix-feature" key={feature.num}>
+              <FeatureVisual index={i} />
+              <div className="ravix-feature-meta">
+                <span>{feature.num}</span>
+                <span>{feature.tag}</span>
+              </div>
+              <h3>{feature.title}</h3>
+              <p>{feature.text}</p>
+            </article>
+          ))}
+        </div>
+        <div className="ravix-feature-hint">
+          <span>←</span> ПРОКРУТИ, ЧТОБЫ ОТКРЫТЬ ВСЕ ВОЗМОЖНОСТИ <span>→</span>
+        </div>
+        <div className="ravix-how">
+          <div>
+            <div className="ravix-info-kicker">НАЧАТЬ ПРОСТО</div>
+            <h2>Как пользоваться RAVIX</h2>
+          </div>
+          <ol>
+            <li>
+              <b>Опиши свой вайб.</b> Напиши жанр, настроение, артистов или песни, которые хочешь
+              объединить.
+            </li>
+            <li>
+              <b>Обсуди результат с ИИ-диджеем.</b> Уточняй детали и проси изменить звучание или
+              отдельные моменты.
+            </li>
+            <li>
+              <b>Слушай и сохраняй.</b> Когда микс будет готов, его можно сохранить в коллекцию и
+              вернуться к нему позже.
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+  );
+});

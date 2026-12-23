@@ -1,0 +1,543 @@
+/* Патч-слои исходного дизайна (перенесены в исходном порядке каскада) */
+/* Definitive desktop hero layout: keep the headline well left of the vinyl rings. */
+@media (min-width: 901px){
+  .pl-hero{padding-left:clamp(34px,7.3vw,126px)!important;padding-right:clamp(30px,5vw,86px)!important;}
+  .pl-center{width:min(42vw,590px)!important;max-width:590px!important;flex:0 0 min(42vw,590px)!important;margin-left:0!important;transform:translateX(-22px)!important;}
+  .pl-title{width:100%!important;max-width:560px!important;font-size:clamp(44px,4.7vw,78px)!important;line-height:1.04!important;letter-spacing:-.055em!important;}
+  .pl-title span{display:block!important;white-space:nowrap!important;}
+  .pl-sub{max-width:460px!important;}
+}
+@media (min-width:601px) and (max-width:900px){
+  .pl-center{width:min(56vw,560px)!important;max-width:560px!important;}
+  .pl-title{max-width:560px!important;font-size:clamp(42px,7vw,64px)!important;}
+}
+
+
+
+/* Студия: слева навигация и список чатов, по центру переписка, справа плеер. */
+@media (min-width: 851px){
+  .app{grid-template-columns:250px minmax(0,1fr)!important; max-width:none!important;}
+  .sidebar{width:250px!important; min-width:250px!important;}
+  .main{width:100%!important; max-width:none!important; min-width:0!important; margin:0!important; padding:22px clamp(14px,1.5vw,24px) 28px!important;}
+  .content-grid{display:grid!important; grid-template-columns:minmax(340px,.82fr) minmax(340px,.9fr)!important; align-items:start!important; gap:14px!important; width:100%!important;}
+  .content-grid>.chat{min-width:0!important; min-height:calc(100vh - 110px)!important;}
+  .content-grid>.side-panel{display:flex!important; flex-direction:column!important; min-width:0!important; width:100%!important; position:sticky!important; top:18px!important; align-self:start!important;}
+  .side-panel.player-mode>.panel{display:none!important;}
+  .side-panel .result-card.show{width:100%!important; min-width:0!important; max-height:calc(100vh - 40px)!important; overflow-y:auto!important;}
+}
+@media (min-width:851px) and (max-width:1100px){
+  .app{grid-template-columns:210px minmax(0,1fr)!important;}
+  .sidebar{width:210px!important;min-width:210px!important;}
+  .content-grid{grid-template-columns:minmax(300px,.82fr) minmax(285px,.9fr)!important;gap:12px!important;}
+}
+
+
+
+/* В студии слева остаются только чаты; сайдбар занимает свою grid-колонку и не накрывает переписку. */
+@media (min-width: 851px){
+  #workspace.app{display:grid!important;grid-template-columns:250px minmax(0,1fr)!important;align-items:start!important;}
+  #workspace>.sidebar{position:relative!important;inset:auto!important;grid-column:1!important;grid-row:1!important;width:250px!important;min-width:250px!important;height:100vh!important;max-height:100vh!important;overflow-y:auto!important;z-index:1!important;}
+  #workspace>.main{grid-column:2!important;grid-row:1!important;min-width:0!important;width:100%!important;margin:0!important;}
+  #workspace .sidebar>.nav,#workspace .sidebar>.nav-label{display:none!important;}
+  #workspace .content-grid{min-width:0!important;}
+}
+@media (max-width:850px){
+  #workspace>.sidebar>.nav,#workspace>.sidebar>.nav-label{display:none!important;}
+}
+
+
+
+/* Keep chat and player side by side; give the chat a narrower share of the available width. */
+@media (min-width: 851px){
+  #workspace .content-grid{grid-template-columns:minmax(300px,.78fr) minmax(330px,.92fr)!important;gap:12px!important;width:100%!important;align-items:start!important;}
+  #workspace .content-grid>.chat{width:100%!important;max-width:none!important;}
+  #workspace .content-grid>.side-panel{width:100%!important;min-width:0!important;}
+}
+
+
+
+
+/* Студия всегда остаётся единой горизонтальной рабочей областью: чаты слева, чат и плеер справа. */
+body.page-studio #workspace.app{
+  display:grid!important;grid-template-columns:210px minmax(0,1fr)!important;
+  align-items:stretch!important;gap:0!important;width:100%!important;max-width:none!important;
+  min-width:900px!important;min-height:100vh!important;
+}
+body.page-studio #workspace>.sidebar{
+  position:relative!important;inset:auto!important;grid-column:1!important;grid-row:1!important;
+  width:210px!important;min-width:210px!important;height:100%!important;min-height:100vh!important;
+  max-height:none!important;transform:none!important;z-index:1!important;
+}
+body.page-studio #workspace>.main{
+  position:relative!important;grid-column:2!important;grid-row:1!important;
+  width:100%!important;min-width:0!important;margin:0!important;
+}
+body.page-studio #workspace .content-grid{
+  display:grid!important;grid-template-columns:minmax(0,.82fr) minmax(300px,.9fr)!important;
+  align-items:start!important;gap:12px!important;width:100%!important;min-width:0!important;
+}
+body.page-studio #workspace .content-grid>.chat,
+body.page-studio #workspace .content-grid>.side-panel{
+  grid-row:1!important;min-width:0!important;width:100%!important;
+}
+body.page-studio #workspace .sidebar>.nav,
+body.page-studio #workspace .sidebar>.nav-label{display:none!important}
+@media(max-width:850px){
+  body.page-studio{overflow-x:auto!important}
+  body.page-studio #workspace.app{grid-template-columns:190px minmax(710px,1fr)!important;min-width:900px!important}
+  body.page-studio #workspace>.sidebar{position:relative!important;top:auto!important;left:auto!important;bottom:auto!important;
+    height:100%!important;min-height:100vh!important;transform:none!important;flex-direction:column!important;
+    flex-wrap:nowrap!important;align-items:stretch!important;overflow-y:auto!important}
+  body.page-studio #workspace>.main{padding:22px 18px 34px!important}
+  body.page-studio #workspace .content-grid{grid-template-columns:minmax(340px,.82fr) minmax(330px,.9fr)!important}
+}
+
+
+
+/* Final player layout: centered card, stable text column, full vinyl visible */
+.side-panel .result-card.show{
+  position:fixed!important; left:50%!important; top:50%!important; right:auto!important; bottom:auto!important;
+  transform:translate(-50%,-50%)!important;
+  width:min(820px,94vw)!important; height:390px!important; min-height:390px!important; max-height:none!important;
+  margin:0!important; padding:0!important; overflow:visible!important;
+  display:block!important; border:0!important; border-radius:0!important;
+  background:transparent!important; box-shadow:none!important;
+}
+.side-panel .result-card.show .vinyl-stage{
+  position:absolute!important; right:8px!important; top:0!important;
+  width:390px!important; height:390px!important; margin:0!important;
+  display:block!important; overflow:visible!important; z-index:1!important;
+}
+.side-panel .result-card.show .vinyl-disc{
+  position:absolute!important; width:370px!important; height:370px!important;
+  right:8px!important; top:10px!important; max-width:none!important;
+}
+.side-panel .result-card.show .player-track-info{
+  position:absolute!important; left:28px!important; top:45px!important;
+  width:calc(100% - 445px)!important; max-width:330px!important; z-index:3!important;
+}
+.side-panel .result-card.show .player-track-info h3{
+  display:block!important; overflow-wrap:anywhere!important; word-break:normal!important;
+  white-space:normal!important; font-size:clamp(18px,2.4vw,27px)!important; line-height:1.2!important;
+}
+.side-panel .result-card.show .seek-area{
+  position:absolute!important; left:28px!important; top:135px!important;
+  width:calc(100% - 470px)!important; max-width:300px!important; z-index:3!important;
+}
+.side-panel .result-card.show .player-controls{
+  position:absolute!important; left:28px!important; top:190px!important;
+  display:flex!important; align-items:center!important; gap:10px!important; z-index:4!important;
+}
+.side-panel .result-card.show .player-heading{display:none!important}
+.side-panel .result-card.show .track-source-label,
+.side-panel .result-card.show .player-track-info p,
+.side-panel .result-card.show #saveBtn,
+.side-panel .result-card.show #nextTrackBtn,
+.side-panel .result-card.show #downloadBtn,
+.side-panel .result-card.show .volume-row{display:none!important}
+.side-panel .result-card.show .main-play{width:48px!important;height:48px!important;border-radius:50%!important}
+.side-panel .result-card.show #prevTrackBtn{width:42px!important;height:42px!important;border-radius:50%!important}
+@media(max-width:700px){
+  .side-panel .result-card.show{width:94vw!important;height:300px!important;min-height:300px!important}
+  .side-panel .result-card.show .vinyl-stage{right:-5px!important;top:15px!important;width:280px!important;height:280px!important}
+  .side-panel .result-card.show .vinyl-disc{width:265px!important;height:265px!important;right:5px!important;top:8px!important}
+  .side-panel .result-card.show .player-track-info{left:16px!important;top:35px!important;width:calc(100% - 300px)!important}
+  .side-panel .result-card.show .player-track-info h3{font-size:clamp(15px,4vw,20px)!important}
+  .side-panel .result-card.show .seek-area{left:16px!important;top:120px!important;width:calc(100% - 300px)!important}
+  .side-panel .result-card.show .player-controls{left:16px!important;top:170px!important;gap:6px!important}
+  .side-panel .result-card.show .main-play{width:40px!important;height:40px!important}
+  .side-panel .result-card.show #prevTrackBtn{width:34px!important;height:34px!important}
+}
+@media(max-width:390px){
+  .side-panel .result-card.show .vinyl-stage{right:-35px!important;width:250px!important;height:250px!important}
+  .side-panel .result-card.show .vinyl-disc{width:235px!important;height:235px!important}
+  .side-panel .result-card.show .player-track-info{width:calc(100% - 255px)!important}
+  .side-panel .result-card.show .seek-area{width:calc(100% - 255px)!important}
+}
+
+
+
+
+/* Dock the mini player at the right side of the chat; let vinyl extend beyond viewport */
+.side-panel .result-card.show{
+  position:fixed!important; z-index:9999!important;
+  left:auto!important; right:0!important; top:50%!important; bottom:auto!important;
+  transform:translateY(-50%)!important;
+  width:min(600px,48vw)!important; height:270px!important; min-height:270px!important;
+  margin:0!important; padding:0!important; overflow:visible!important;
+  display:block!important; border:0!important; border-radius:0!important;
+  background:transparent!important; box-shadow:none!important;
+}
+.side-panel .result-card.show .vinyl-stage{
+  position:absolute!important; right:-250px!important; top:-145px!important;
+  width:560px!important; height:560px!important; margin:0!important;
+  display:block!important; overflow:visible!important; z-index:1!important; pointer-events:none!important;
+}
+.side-panel .result-card.show .vinyl-disc{
+  position:absolute!important; right:0!important; top:20px!important;
+  width:530px!important; height:530px!important; max-width:none!important;
+}
+.side-panel .result-card.show .player-track-info{
+  position:absolute!important; left:22px!important; top:28px!important;
+  width:calc(100% - 190px)!important; max-width:270px!important; z-index:3!important;
+}
+.side-panel .result-card.show .player-track-info h3{
+  display:block!important; white-space:normal!important; overflow-wrap:anywhere!important;
+  font-size:clamp(17px,2vw,24px)!important; line-height:1.2!important;
+}
+.side-panel .result-card.show .seek-area{
+  position:absolute!important; left:22px!important; top:105px!important;
+  width:calc(100% - 205px)!important; max-width:260px!important; z-index:3!important;
+}
+.side-panel .result-card.show .player-controls{
+  position:absolute!important; left:22px!important; top:155px!important;
+  display:flex!important; align-items:center!important; gap:9px!important; z-index:4!important;
+}
+.side-panel .result-card.show .player-heading{display:none!important}
+.side-panel .result-card.show .track-source-label,
+.side-panel .result-card.show .player-track-info p,
+.side-panel .result-card.show #saveBtn,
+.side-panel .result-card.show #nextTrackBtn,
+.side-panel .result-card.show #downloadBtn,
+.side-panel .result-card.show .volume-row{display:none!important}
+.side-panel .result-card.show .main-play{width:46px!important;height:46px!important;border-radius:50%!important}
+.side-panel .result-card.show #prevTrackBtn{width:40px!important;height:40px!important;border-radius:50%!important}
+@media(max-width:700px){
+  .side-panel .result-card.show{width:64vw!important;height:220px!important;min-height:220px!important}
+  .side-panel .result-card.show .vinyl-stage{right:-185px!important;top:-95px!important;width:390px!important;height:390px!important}
+  .side-panel .result-card.show .vinyl-disc{width:370px!important;height:370px!important;right:0!important;top:10px!important}
+  .side-panel .result-card.show .player-track-info{left:12px!important;top:24px!important;width:calc(100% - 135px)!important}
+  .side-panel .result-card.show .player-track-info h3{font-size:clamp(14px,3vw,19px)!important}
+  .side-panel .result-card.show .seek-area{left:12px!important;top:90px!important;width:calc(100% - 145px)!important}
+  .side-panel .result-card.show .player-controls{left:12px!important;top:135px!important;gap:6px!important}
+  .side-panel .result-card.show .main-play{width:38px!important;height:38px!important}
+  .side-panel .result-card.show #prevTrackBtn{width:32px!important;height:32px!important}
+}
+
+
+
+
+/* Soft ambient glow beneath the oversized vinyl */
+.side-panel .result-card.show .vinyl-stage::before{
+  content:""; position:absolute; width:440px; height:440px; right:40px; top:70px;
+  border-radius:50%; z-index:-1; pointer-events:none;
+  background:radial-gradient(circle,rgba(137,90,255,.32) 0%,rgba(72,119,255,.18) 38%,rgba(40,70,160,.08) 58%,transparent 73%);
+  filter:blur(32px);
+}
+/* Align title, seek bar, and transport buttons in one shared left column */
+.side-panel .result-card.show .player-track-info{
+  left:22px!important; top:25px!important;
+  width:calc(100% - 190px)!important; max-width:270px!important;
+}
+.side-panel .result-card.show .seek-area{
+  left:22px!important; top:100px!important;
+  width:calc(100% - 205px)!important; max-width:260px!important;
+}
+.side-panel .result-card.show .player-controls{
+  left:22px!important; top:150px!important;
+  width:calc(100% - 205px)!important; max-width:260px!important;
+  display:flex!important; justify-content:center!important; align-items:center!important; gap:12px!important;
+}
+@media(max-width:700px){
+  .side-panel .result-card.show .vinyl-stage::before{
+    width:320px;height:320px;right:25px;top:45px;filter:blur(25px);
+  }
+  .side-panel .result-card.show .player-track-info{
+    left:12px!important;top:22px!important;width:calc(100% - 135px)!important;
+  }
+  .side-panel .result-card.show .seek-area{
+    left:12px!important;top:88px!important;width:calc(100% - 145px)!important;
+  }
+  .side-panel .result-card.show .player-controls{
+    left:12px!important;top:132px!important;width:calc(100% - 145px)!important;
+    justify-content:center!important;gap:8px!important;
+  }
+}
+
+
+
+
+/* Full circumference halo around the record */
+.side-panel .result-card.show .vinyl-stage::before{
+  content:""; position:absolute; width:570px; height:570px; right:-20px; top:-5px;
+  border-radius:50%; z-index:-1; pointer-events:none;
+  background:radial-gradient(circle,
+    transparent 47%,
+    rgba(145,91,255,.16) 53%,
+    rgba(132,91,255,.48) 58%,
+    rgba(75,125,255,.36) 64%,
+    rgba(63,196,255,.18) 69%,
+    transparent 76%);
+  filter:blur(20px);
+}
+/* Remove previous-track control */
+.side-panel .result-card.show #prevTrackBtn{display:none!important}
+/* Match song title to an existing site's display font stack */
+.side-panel .result-card.show .player-track-info h3{
+  font-family:var(--font-display, "Space Grotesk", "Manrope", sans-serif)!important;
+  font-weight:600!important; letter-spacing:-.035em!important;
+  text-transform:none!important;
+}
+@media(max-width:700px){
+  .side-panel .result-card.show .vinyl-stage::before{
+    width:420px;height:420px;right:-12px;top:-8px;filter:blur(17px);
+  }
+}
+
+
+
+
+/* Glow stays centered around the entire record, with extra room above and below */
+.side-panel .result-card.show .vinyl-stage{
+  overflow:visible!important;
+  isolation:isolate!important;
+}
+.side-panel .result-card.show .vinyl-stage::before{
+  width:600px!important;height:600px!important;
+  right:-35px!important;top:-35px!important;
+  background:radial-gradient(circle,
+    transparent 45%,
+    rgba(145,91,255,.13) 51%,
+    rgba(132,91,255,.46) 57%,
+    rgba(75,125,255,.34) 63%,
+    rgba(63,196,255,.18) 69%,
+    transparent 77%)!important;
+  filter:blur(16px)!important;
+  z-index:-1!important;
+}
+/* Larger typography and playback controls; they can overlap the vinyl area */
+.side-panel .result-card.show .player-track-info{
+  width:calc(100% - 110px)!important; max-width:410px!important;
+  left:22px!important; top:20px!important; z-index:5!important;
+}
+.side-panel .result-card.show .player-track-info h3{
+  font-size:clamp(23px,3vw,36px)!important;
+  line-height:1.12!important; font-weight:650!important;
+  text-shadow:0 2px 18px rgba(0,0,0,.55)!important;
+}
+.side-panel .result-card.show .seek-area{
+  width:calc(100% - 125px)!important; max-width:390px!important;
+  left:22px!important; top:112px!important; z-index:5!important;
+}
+.side-panel .result-card.show .seek-area input[type="range"]{
+  height:8px!important; cursor:pointer!important;
+}
+.side-panel .result-card.show .player-controls{
+  width:calc(100% - 125px)!important; max-width:390px!important;
+  left:22px!important; top:165px!important; z-index:6!important;
+  justify-content:flex-start!important;
+}
+.side-panel .result-card.show .main-play{
+  width:62px!important;height:62px!important;font-size:23px!important;
+  box-shadow:0 0 25px rgba(145,91,255,.35)!important;
+}
+@media(max-width:700px){
+  .side-panel .result-card.show .vinyl-stage::before{
+    width:440px!important;height:440px!important;right:-30px!important;top:-30px!important;
+  }
+  .side-panel .result-card.show .player-track-info{
+    width:calc(100% - 70px)!important;max-width:330px!important;left:12px!important;top:18px!important;
+  }
+  .side-panel .result-card.show .player-track-info h3{font-size:clamp(20px,5vw,29px)!important}
+  .side-panel .result-card.show .seek-area{
+    width:calc(100% - 85px)!important;max-width:310px!important;left:12px!important;top:95px!important;
+  }
+  .side-panel .result-card.show .player-controls{
+    width:calc(100% - 85px)!important;max-width:310px!important;left:12px!important;top:145px!important;
+  }
+  .side-panel .result-card.show .main-play{width:54px!important;height:54px!important}
+}
+
+
+
+
+/* Center play/pause button horizontally under the seek bar */
+.side-panel .result-card.show .player-controls{
+  left:22px!important; top:165px!important;
+  width:calc(100% - 125px)!important; max-width:390px!important;
+  justify-content:center!important; align-items:center!important;
+}
+/* Move the full vinyl halo downward to align with the disc center */
+.side-panel .result-card.show .vinyl-stage::before{
+  top:35px!important;
+}
+@media(max-width:700px){
+  .side-panel .result-card.show .player-controls{
+    left:12px!important;top:145px!important;
+    width:calc(100% - 85px)!important;max-width:310px!important;
+    justify-content:center!important;
+  }
+  .side-panel .result-card.show .vinyl-stage::before{
+    top:35px!important;
+  }
+}
+
+
+
+
+/* Less heavy song title */
+.side-panel .result-card.show .player-track-info h3{
+  font-weight:400!important;
+  letter-spacing:-.025em!important;
+}
+/* Move the halo decisively down, rather than making a small adjustment */
+.side-panel .result-card.show .vinyl-stage::before{
+  top:300px!important;
+}
+@media(max-width:700px){
+  .side-panel .result-card.show .player-track-info h3{font-weight:400!important}
+  .side-panel .result-card.show .vinyl-stage::before{
+    top:220px!important;
+  }
+}
+
+.ravix-home-btn{display:inline-flex;align-items:center;gap:7px;padding:9px 14px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.045);color:var(--text);font:600 12px 'DM Sans','Manrope',sans-serif;cursor:pointer;transition:background .2s,border-color .2s,transform .2s}
+.ravix-home-btn:hover{background:rgba(255,255,255,.09);border-color:var(--muted);transform:translateY(-1px)}
+@media(max-width:560px){.ravix-home-btn{padding:8px 11px}.ravix-home-btn span{display:inline}}
+/* Переход с увеличением винила в рабочую студию */
+/* Студия находится ниже главного экрана и доступна при обычной прокрутке */
+#workspace{opacity:1;pointer-events:auto;scroll-margin-top:0}
+#plHero.ravix-hero-out{visibility:visible}
+.ravix-transition-disc{
+  position:fixed!important;z-index:99999!important;left:0;top:0;margin:0!important;
+  pointer-events:none!important;transform-origin:50% 50%!important;
+  animation:none!important;will-change:transform,opacity;
+}
+@media(prefers-reduced-motion:reduce){.ravix-transition-disc{animation:none!important}}
+
+/* ---------- Единая закреплённая навигация RAVIX ---------- */
+.ravix-global-nav{
+  position:fixed;inset:0 0 auto 0;z-index:10000;min-height:68px;
+  display:flex;align-items:center;justify-content:space-between;gap:20px;
+  padding:12px clamp(18px,5vw,72px);
+  background:rgba(5,6,14,.82);border-bottom:1px solid rgba(177,74,237,.18);
+  -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);
+}
+.ravix-global-brand{font:800 19px 'Unbounded',sans-serif;letter-spacing:.04em;color:#F1EDFF;text-decoration:none}
+.ravix-global-nav nav{display:flex;align-items:center;gap:clamp(4px,1.4vw,20px)}
+.ravix-global-nav nav a{font:600 13px 'Golos Text',sans-serif;color:#C9C1E8;text-decoration:none;padding:10px 15px;border-radius:999px;transition:background .2s,color .2s}
+.ravix-global-nav nav a:hover,.ravix-global-nav nav a:focus-visible{color:#fff;background:rgba(177,74,237,.2);outline:none}
+.ravix-global-nav nav a[aria-current="page"]{color:#fff;background:rgba(177,74,237,.24)}
+.pl-top{display:none!important}
+.pl-hero{scroll-margin-top:72px;padding-top:150px!important}
+#workspace{scroll-margin-top:76px}
+#workspace .topbar .ravix-home-btn{display:none!important}
+@media(max-width:560px){
+  .ravix-global-nav{min-height:60px;padding:9px 13px;gap:8px}
+  .ravix-global-brand{font-size:15px}
+  .ravix-global-nav nav{gap:1px}
+  .ravix-global-nav nav a{font-size:11px;padding:9px 9px}
+  .pl-hero{padding-top:112px!important}
+}
+
+/* ---------- Корректировка положения заголовка главной ---------- */
+@media(min-width:901px){
+  .pl-hero{padding-left:clamp(24px,5vw,76px)!important;padding-right:clamp(24px,5vw,76px)!important}
+  .pl-center{width:48%!important;max-width:610px!important}
+  .pl-title{max-width:610px!important;font-size:clamp(38px,4.7vw,68px)!important}
+}
+
+/* ---------- Изоляция разделов: студия и коллекция ---------- */
+body.page-studio .view-collection{display:none!important}
+body.page-studio .content-grid{display:grid!important}
+body.page-collection .content-grid{display:none!important}
+body.page-collection .view-collection{display:block!important}
+body.page-collection .chats{display:none!important}
+
+/* RAVIX: отдельные экраны «О нас», «Студия» и «Коллекция» */
+body.page-about #workspace{display:none!important}
+body.page-about .pl-hero{display:grid!important}
+body.page-about .ravix-about-info{display:block!important}
+body.page-studio #plHero,body.page-collection #plHero,body.page-studio .ravix-about-info,body.page-collection .ravix-about-info{display:none!important}
+body.page-studio #workspace,body.page-collection #workspace{display:block!important}
+body.page-studio .view-collection{display:none!important}
+body.page-studio .content-grid{display:grid!important}
+body.page-collection .content-grid{display:none!important}
+body.page-collection .view-collection{display:block!important}
+body.page-collection .chats{display:none!important}
+.ravix-about-info{display:none;position:relative;overflow:hidden;padding:90px clamp(22px,7vw,110px) 100px;background:radial-gradient(80% 90% at 50% 0%,rgba(100,45,165,.16),transparent 70%),#080914;color:#f1edff;border-top:1px solid rgba(177,74,237,.16)}
+.ravix-info-inner{max-width:1120px;margin:0 auto;text-align:center}
+.ravix-info-kicker{font:700 11px 'Golos Text',sans-serif;letter-spacing:.2em;color:#bb83ed;margin-bottom:16px}
+.ravix-info-inner>h2,.ravix-how h2{font:800 clamp(27px,4vw,46px) 'Unbounded',sans-serif;line-height:1.2;margin:0 0 18px}
+.ravix-info-inner>h2 span{color:#c17bff}
+.ravix-info-lead{max-width:760px;margin:0 auto;color:#b9b4ce;font:400 16px/1.75 'Golos Text',sans-serif}
+.ravix-feature-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin:48px 0 72px;text-align:left}
+.ravix-feature{padding:26px 24px;border:1px solid rgba(177,74,237,.2);border-radius:20px;background:linear-gradient(145deg,rgba(30,22,53,.8),rgba(12,13,28,.86));min-height:190px}
+.ravix-feature-icon{font-size:27px;color:#c17bff;margin-bottom:18px}
+.ravix-feature h3{font:700 17px 'Golos Text',sans-serif;margin:0 0 10px;color:#fff}
+.ravix-feature p{font:400 14px/1.7 'Golos Text',sans-serif;color:#aaa5c0;margin:0}
+.ravix-how{display:grid;grid-template-columns:.8fr 1.2fr;gap:40px;text-align:left;align-items:start;padding-top:45px;border-top:1px solid rgba(177,74,237,.18)}
+.ravix-how h2{font-size:clamp(23px,3vw,34px)}
+.ravix-how ol{margin:0;padding-left:22px;color:#b9b4ce;font:400 14px/1.8 'Golos Text',sans-serif}
+.ravix-how li{padding-left:8px;margin:0 0 13px}.ravix-how b{color:#f1edff}
+.ravix-info-cta{margin-top:42px}
+@media(max-width:720px){.ravix-about-info{padding:65px 22px 75px}.ravix-feature-grid{grid-template-columns:1fr;gap:12px;margin:32px 0 48px}.ravix-feature{min-height:0;padding:22px}.ravix-how{grid-template-columns:1fr;gap:18px}.ravix-info-lead{font-size:14px}}
+
+/* Сильнее смещаем текстовый блок главного экрана влево */
+@media (min-width:901px){
+  #plHero.pl-hero{padding-left:clamp(18px,2vw,36px)!important;padding-right:clamp(24px,4vw,64px)!important;}
+  #plHero .pl-center{width:50%!important;max-width:680px!important;margin-left:0!important;transform:translateX(-18px)!important;}
+  #plHero .pl-title{max-width:680px!important;}
+}
+
+/* Отступаем от закреплённой верхней навигации: опускаем рабочие панели, не трогая сайдбар. */
+body.page-studio #workspace .content-grid{
+  margin-top:88px!important;
+  scroll-margin-top:100px!important;
+}
+@media(max-width:850px){
+  body.page-studio #workspace .content-grid{margin-top:76px!important;}
+}
+
+/* Закрепляем поле ввода внизу панели чата, а сообщения оставляем в прокручиваемой области. */
+body.page-studio #workspace .content-grid > .panel.chat{
+  height:calc(100vh - 190px)!important;
+  min-height:520px!important;
+  display:flex!important;
+  flex-direction:column!important;
+}
+body.page-studio #workspace .panel.chat .messages{
+  flex:1 1 auto!important;
+  min-height:0!important;
+  max-height:none!important;
+  overflow-y:auto!important;
+}
+body.page-studio #workspace .panel.chat .composer{
+  flex:0 0 auto!important;
+  margin-top:auto!important;
+  position:relative!important;
+}
+@media(max-width:850px){
+  body.page-studio #workspace .content-grid > .panel.chat{height:calc(100vh - 170px)!important;min-height:460px!important;}
+}
+
+/* Коллекция: скрываем боковую панель чатов и растягиваем основной контент */
+body.page-collection .app{grid-template-columns:minmax(0,1fr)!important}
+body.page-collection .sidebar{display:none!important}
+body.page-collection .main{width:100%;max-width:1300px;margin:0 auto}
+
+/* Collection spacing: move the collection interface slightly below the fixed navigation. */
+body.page-collection .view-collection{margin-top:42px!important;}
+@media(max-width:850px){body.page-collection .view-collection{margin-top:30px!important;}}
+
+/* Горизонтальная витрина возможностей в духе editorial shelf референса. */
+.ravix-about-info{padding-top:clamp(72px,8vw,112px)!important;background:radial-gradient(70% 55% at 50% 0%,rgba(124,67,190,.18),transparent 72%),#080914!important}
+.ravix-info-inner{max-width:1240px!important;text-align:left!important}
+.ravix-info-kicker{letter-spacing:.19em!important}
+.ravix-info-inner>h2{max-width:800px;font-size:clamp(32px,5vw,58px)!important;letter-spacing:-.045em}
+.ravix-info-lead{margin:0!important;max-width:620px!important;font-size:15px!important}
+.ravix-feature-count{display:flex;align-items:center;gap:12px;margin:38px 0 16px;color:#c9a5f4;font:700 11px 'Golos Text',sans-serif;letter-spacing:.12em}
+.ravix-feature-count>span:first-child{font-size:15px;color:#fff}.ravix-feature-count i{display:block;width:52px;height:1px;background:rgba(193,123,255,.55)}.ravix-feature-count small{color:#77718c;font-size:9px;letter-spacing:.17em}
+.ravix-feature-grid{display:flex!important;gap:16px!important;margin:0 -2px 0!important;padding:0 2px 18px!important;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scrollbar-width:thin;scrollbar-color:rgba(193,123,255,.45) transparent}
+.ravix-feature{flex:0 0 clamp(260px,29vw,340px);min-height:0!important;padding:14px 14px 22px!important;border:1px solid rgba(177,74,237,.18)!important;border-radius:17px!important;background:linear-gradient(155deg,rgba(26,22,47,.96),rgba(12,13,28,.98))!important;scroll-snap-align:start;transition:transform .25s,border-color .25s,background .25s!important}
+.ravix-feature:hover{transform:translateY(-4px);border-color:rgba(193,123,255,.55)!important;background:linear-gradient(155deg,rgba(35,27,61,.98),rgba(13,14,30,.99))!important}
+.ravix-feature-visual{height:168px;position:relative;overflow:hidden;border-radius:11px;margin-bottom:19px;background:radial-gradient(circle at 50% 48%,rgba(154,91,220,.2),transparent 62%),#101022;display:flex;align-items:center;justify-content:center}
+.ravix-feature-meta{display:flex;justify-content:space-between;color:#a88acb;font:700 10px 'Golos Text',sans-serif;letter-spacing:.15em;margin:0 2px 12px}.ravix-feature h3{font-size:18px!important;line-height:1.28!important;letter-spacing:-.02em;margin:0 2px 9px!important}.ravix-feature p{font-size:13px!important;line-height:1.65!important;margin:0 2px!important;color:#aaa5c0!important}
+.visual-orbit{position:absolute;width:118px;height:118px;border:1px solid rgba(193,123,255,.5);border-radius:50%;box-shadow:0 0 0 15px rgba(193,123,255,.045),0 0 0 31px rgba(193,123,255,.035)}.visual-disc{width:78px;height:78px;border-radius:50%;display:grid;place-items:center;color:#e8d8ff;font-size:29px;background:repeating-radial-gradient(circle,#26203b 0 2px,#111022 3px 5px);border:7px solid #211a35;box-shadow:0 8px 35px rgba(143,83,211,.25)}.visual-tag{position:absolute;bottom:18px;right:18px;padding:6px 9px;border:1px solid rgba(193,123,255,.35);border-radius:5px;color:#d9baff;font-size:9px;letter-spacing:.15em}
+.visual-bubble{position:absolute;padding:12px 14px;border:1px solid rgba(193,123,255,.25);border-radius:12px;font:500 11px 'Golos Text',sans-serif;color:#e9ddf8;background:rgba(45,34,69,.9)}.bubble-one{top:34px;left:20px}.bubble-two{right:17px;bottom:30px;color:#c2a1e8}.visual-spark{font-size:40px;color:#c17bff;opacity:.8}
+.ravix-visual-mix{flex-direction:row;gap:9px}.mix-wave{width:53px;height:65px;border-radius:8px;opacity:.9;background:repeating-linear-gradient(90deg,transparent 0 4px,rgba(198,151,255,.9) 4px 6px,transparent 6px 10px);clip-path:polygon(0 42%,8% 30%,16% 58%,24% 15%,32% 75%,40% 35%,48% 60%,56% 8%,64% 82%,72% 33%,80% 60%,88% 22%,100% 48%,100% 55%,88% 35%,80% 72%,72% 45%,64% 90%,56% 18%,48% 70%,40% 45%,32% 85%,24% 25%,16% 68%,8% 40%,0 50%)}.wave-b{opacity:.55}.wave-c{filter:hue-rotate(25deg)}.mix-plus,.mix-equal{font-size:20px;color:#cba6f5}
+.ravix-visual-tune{flex-wrap:wrap;gap:10px;padding:20px}.tune-knob{width:58px;height:58px;border-radius:50%;display:grid;place-items:center;border:5px solid #5b3b80;color:#e8d8ff;background:radial-gradient(circle,#302144,#121022);font-size:23px;box-shadow:0 0 25px rgba(154,91,220,.22)}.tune-line{width:110px;height:3px;border-radius:9px;background:linear-gradient(90deg,#7145a0,#d2a8ff);position:relative}.tune-line:after{content:'';position:absolute;left:68%;top:50%;width:11px;height:11px;border-radius:50%;background:#eadbff;transform:translateY(-50%);box-shadow:0 0 0 4px rgba(193,123,255,.2)}.tune-pill{padding:7px 10px;border:1px solid rgba(193,123,255,.3);border-radius:20px;color:#c9a5f4;font-size:9px;letter-spacing:.12em}
+.ravix-visual-save{flex-direction:column;gap:9px}.save-disc{width:72px;height:72px;border-radius:50%;display:grid;place-items:center;color:#eadbff;font:700 28px 'Unbounded',sans-serif;background:repeating-radial-gradient(circle,#2b2140 0 2px,#100f20 3px 5px);border:7px solid #241936}.save-arrow{position:absolute;top:44px;right:calc(50% - 65px);font-size:25px;color:#d7b6ff}.save-card{padding:7px 12px;border:1px solid rgba(193,123,255,.3);border-radius:5px;color:#c9a5f4;font-size:9px;letter-spacing:.16em;background:rgba(15,14,30,.8)}
+.ravix-feature-hint{display:flex;align-items:center;gap:13px;margin:10px 0 64px;color:#77718c;font:700 9px 'Golos Text',sans-serif;letter-spacing:.16em}.ravix-feature-hint span{color:#c17bff;font-size:15px}
+.ravix-how{margin-top:0!important}
+@media(max-width:720px){.ravix-info-inner{text-align:left!important}.ravix-feature{flex-basis:min(82vw,320px)!important}.ravix-feature-visual{height:150px}.ravix-feature-hint{font-size:8px;margin-bottom:48px}.ravix-feature-grid{margin-right:-22px!important}}

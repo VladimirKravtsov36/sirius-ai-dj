@@ -1,10 +1,31 @@
 /** Секция «О сервисе»: горизонтальная витрина возможностей + как пользоваться. */
 
-import { memo } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { FEATURES } from './featureContent';
 import { FeatureVisual } from './FeatureVisuals';
 
 export const FeaturesSection = memo(function FeaturesSection() {
+  const gridRef = useRef<HTMLDivElement>(null);
+
+  // Лента плашек листается колесом мыши: вертикальная прокрутка превращается
+  // в горизонтальную, а на краях ленты управление возвращается странице.
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (!delta) return;
+      const atStart = el.scrollLeft <= 0 && delta < 0;
+      const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1 && delta > 0;
+      if (atStart || atEnd) return;
+      e.preventDefault();
+      el.scrollLeft += delta;
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
   return (
     <section className="ravix-about-info" id="aboutInfo" aria-label="О сервисе RAVIX">
       <div className="ravix-info-inner">
@@ -22,7 +43,7 @@ export const FeaturesSection = memo(function FeaturesSection() {
           <span>05</span>
           <small>ВОЗМОЖНОСТЕЙ</small>
         </div>
-        <div className="ravix-feature-grid" aria-label="Возможности RAVIX">
+        <div className="ravix-feature-grid" aria-label="Возможности RAVIX" ref={gridRef}>
           {FEATURES.map((feature, i) => (
             <article className="ravix-feature" key={feature.num}>
               <FeatureVisual index={i} />

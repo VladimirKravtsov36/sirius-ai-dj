@@ -2,7 +2,7 @@
 
 Запуск на Pod: python -m ravix.main  (или uvicorn ravix.main:create_app --factory --port 8011)
 Переменные окружения: RAVIX_PASSWORD, RAVIX_DATA (по умолчанию /workspace/ravix),
-ACESTEP_URL (127.0.0.1:18002), ACESTEP_API_KEY (или файл /opt/ace-team/key).
+ACESTEP_URL (127.0.0.1:18002), ACESTEP_API_KEY (необязателен: наш ACE-Step без ключа).
 Для тестов: create_app(Settings(...)) с подставленными зависимостями.
 """
 
@@ -21,9 +21,11 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import (HTMLResponse, JSONResponse, PlainTextResponse,
                                Response, FileResponse)
+from fastapi.staticfiles import StaticFiles
 
 from .acestep_client import AceStepClient
-from .agent import AgentReply, StubAgent
+from .agent import Agent, AgentReply, StubAgent
+from .agent.llm import build_llm_agent
 from .jobs import JobManager, POLL_INTERVAL_S
 from .sessions import COOKIE_MAX_AGE_S, COOKIE_NAME, Sessions
 from .storage.files import Storage, new_id
@@ -44,6 +46,7 @@ class Settings:
     ace_key: str = ""
     tmp_root: str = "/tmp"
     poll_interval: float = POLL_INTERVAL_S
+    agent_mode: str = "auto"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -56,6 +59,7 @@ class Settings:
             ace_url=os.environ.get("ACESTEP_URL", DEFAULT_ACE_URL),
             ace_key=key,
             tmp_root=os.environ.get("RAVIX_TMP", "/tmp"),
+            agent_mode=os.environ.get("RAVIX_AGENT", "auto"),
         )
 
 
@@ -71,12 +75,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     if not settings.password:
         raise RuntimeError("RAVIX_PASSWORD не задан")
-    if not settings.ace_key:
-        raise RuntimeError("ACESTEP_API_KEY не задан и файл ключа не найден")
+    # ACE-Step на RunPod работает без ключа (решение Ани, 23.12), поэтому
+    # пустой ACESTEP_API_KEY — норма, а не ошибка запуска.
 
     storage = Storage(settings.data_root)
     sessions = Sessions(settings.password, Path(settings.data_root) / "sessions")
-    agent = StubAgent()
+    # LLM-агент при наличии ключей моделей, иначе детерминированная заглушка.
+    agent: Agent = build_llm_agent(settings, storage) or StubAgent()
     ace = AceStepClient(settings.ace_url, settings.ace_key)
 
     async def on_finish(job, result_audio_id: str | None, error: str | None) -> None:
@@ -208,7 +213,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         if retry_job_id:
             return await _retry(sid, chat, retry_job_id)
-        return await _turn(sid, chat, message)
+        # player_version (блок 01 доски): «Для правки передаём номер версии».
+        player_version = body.get("player_version")
+        return await _turn(sid, chat, message, player_version)
 
     def _append(chat: dict[str, Any], event: dict[str, Any]) -> None:
         chat.setdefault("events", []).append({"ts": time.time(), **event})
@@ -232,7 +239,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         storage.save_chat(sid, chat["id"], chat)
         return _view(chat)
 
-    async def _turn(sid: str, chat: dict[str, Any], message: str) -> dict[str, Any]:
+    def _version_audio_id(chat: dict[str, Any], player_version: Any) -> str:
+        """Номер версии (1..N по готовым cover) → audio_id генерации.
+
+        Версия обязана принадлежать этому чату (готовые события считаются
+        только из его истории) — чужая или несуществующая версия даёт 422.
+        """
+        try:
+            number = int(player_version)
+        except (TypeError, ValueError):
+            raise HTTPException(422, "player_version должен быть номером версии")
+        done = [e for e in chat.get("events", [])
+                if e.get("type") == "cover" and e.get("status") == "done"]
+        if number < 1 or number > len(done):
+            raise HTTPException(422, f"Версия {player_version} недоступна: "
+                                     f"готовых версий {len(done)}")
+        audio_id = str(done[number - 1].get("result_audio_id") or "")
+        generation = storage.get_generation(audio_id) if audio_id else None
+        if not audio_id or generation is None or not generation.get("audio_path"):
+            raise HTTPException(422, f"Аудио версии {number} недоступно")
+        return audio_id
+
+    async def _turn(sid: str, chat: dict[str, Any], message: str,
+                    player_version: Any = None) -> dict[str, Any]:
+        edit_audio_id = (_version_audio_id(chat, player_version)
+                         if player_version is not None else None)
+        if edit_audio_id:
+            # Контекст выбранной версии доступен агенту в словаре чата
+            # (ревью: «передать её контекст агенту»).
+            chat["player_version"] = {"number": int(player_version),
+                                      "audio_id": edit_audio_id}
         pending = chat.get("pending_request")
         if pending and not message.casefold().startswith("cover"):
             # Текст прислал пользователь — продолжаем сохранённый план без LLM.
@@ -243,7 +279,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             plan = _with_reference_fallback(plan)
             _append(chat, {"type": "user", "text": message})
             return await _launch(sid, chat, plan)
-        reply: AgentReply = agent.run_turn(message, chat)
+        reply: AgentReply = await agent.run_turn(message, chat)
         _append(chat, {"type": "user", "text": message})
         if reply.kind != "cover_plan" or reply.plan is None:
             _append(chat, {"type": "assistant", "text": reply.text or ""})
@@ -255,7 +291,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "reference_candidates": list(reply.plan.reference_candidates),
             "prompt": reply.plan.prompt,
         })
-        return await _launch(sid, chat, plan)
+        return await _launch(sid, chat, plan, edit_audio_id)
 
     def _resolve_tracks(chat: dict[str, Any], plan: dict[str, Any]):
         """Оба аудиофайла обязательны; при промахе берём запасной референс."""
@@ -280,7 +316,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     break
         return plan
 
-    async def _launch(sid: str, chat: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+    async def _launch(sid: str, chat: dict[str, Any], plan: dict[str, Any],
+                      edit_audio_id: str | None = None) -> dict[str, Any]:
         if jobs.busy():
             raise HTTPException(409, "Сервер занят — генерация выполняется, повторите позже")
         src, ref = _resolve_tracks(chat, plan)
@@ -295,12 +332,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                            "original_audio_id": plan["src_track_id"]})
             storage.save_chat(sid, chat["id"], chat)
             return _view(chat)
+        # Правка выбранной версии (ревью P1): исходник — WAV этой версии,
+        # маркер сохраняется в плане/рецепте.
+        src_path = src.audio_path
+        if edit_audio_id:
+            generation = storage.get_generation(edit_audio_id)
+            edit_path = Path(generation["audio_path"])
+            if not edit_path.is_file():
+                raise HTTPException(422, f"Аудио версии недоступно: {edit_audio_id}")
+            src_path = edit_path
+            plan = {**plan, "edit_version_audio_id": edit_audio_id}
         _append(chat, {"type": "assistant", "text": "Создаю новую версию трека…"})
         job = jobs.submit(
             sid=sid, chat_id=chat["id"], plan=plan,
             lyrics=lyrics,
             vocal_language=detect_vocal_language(lyrics, src.metadata),
-            src_path=src.audio_path, ref_path=ref.audio_path,
+            src_path=src_path, ref_path=ref.audio_path,
         )
         _append(chat, {"type": "cover", "status": "running", "job_id": job.job_id,
                        "src_track_id": plan["src_track_id"],
@@ -316,13 +363,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # --- аудио ------------------------------------------------------------
     @app.get("/audio/{audio_id}")
-    async def audio(audio_id: str, request: Request) -> Response:
+    async def audio(audio_id: str, request: Request, download: int = 0) -> Response:
         sid = require_sid(request)
         _check_id(audio_id)
         path = _audio_path(audio_id, sid)
         if path is None:
             raise HTTPException(404, "Аудио не найдено")
         headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600"}
+        if download:
+            # ?download=1 — сохранить файл, а не играть в плеере (план Гоши).
+            headers["Content-Disposition"] = f'attachment; filename="{audio_id}.wav"'
         range_header = request.headers.get("range")
         if not range_header:
             # Полный файл — потоково, без чтения в память.
@@ -350,11 +400,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return track.audio_path
         return None
 
-    # --- статика-заглушка (UI отдельно от меня) ---------------------------
+    # --- статика: собранный SPA (npm run build → dist/) или заглушка ------
+    dist = Path(os.environ.get("RAVIX_DIST", Path(__file__).resolve().parents[1] / "dist"))
+    if dist.is_dir() and (dist / "index.html").is_file():
+        # Монтирование после явных маршрутов: /login, /chats, /turns, /audio
+        # остаются у API; остальное (/, /assets/*, favicon) — SPA.
+        app.mount("/", StaticFiles(directory=dist, html=True), name="spa")
+
     @app.get("/", response_class=HTMLResponse)
     async def index() -> HTMLResponse:
+        built = dist / "index.html"
+        if built.is_file():
+            return FileResponse(built)
         return HTMLResponse("<!doctype html><title>AI DJ RAVIX</title>"
-                            "<h1>AI DJ RAVIX</h1><p>UI в разработке; API — блок 06 доски.</p>")
+                            "<h1>AI DJ RAVIX</h1><p>UI не собран: npm run build.</p>")
 
     @app.get("/ravix.js", response_class=PlainTextResponse)
     async def ravix_js() -> PlainTextResponse:
@@ -381,7 +440,9 @@ def _parse_range(header: str, total: int) -> tuple[int, int]:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    uvicorn.run(create_app(Settings.from_env()), host="127.0.0.1", port=8011, workers=1)
+    host = os.environ.get("RAVIX_HOST", "127.0.0.1")
+    port = int(os.environ.get("RAVIX_PORT", "8011"))
+    uvicorn.run(create_app(Settings.from_env()), host=host, port=port, workers=1)
 
 
 if __name__ == "__main__":

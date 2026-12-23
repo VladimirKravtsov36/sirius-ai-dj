@@ -35,6 +35,10 @@ class AgentReply:
 
 
 class Agent(Protocol):
-    """Реализация Ани должна удовлетворять этому протоколу."""
+    """Реализация Ани должна удовлетворять этому протоколу.
 
-    def run_turn(self, message: str, chat: dict[str, Any]) -> AgentReply: ...
+    Ход асинхронный: реальный агент ходит в LLM и Яндекс по сети — из
+    корутины FastAPI синхронный вызов остановил бы весь сервер.
+    """
+
+    async def run_turn(self, message: str, chat: dict[str, Any]) -> AgentReply: ...

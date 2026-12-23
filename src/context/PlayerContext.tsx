@@ -33,6 +33,8 @@ interface PlayerCoreValue {
   playing: boolean;
   volume: number;
   mixesCount: number;
+  /** Длительность текущего микса в секундах: реальное аудио или демо-константа. */
+  duration: number;
   showQueuedMix(index: number, silent?: boolean): void;
   showMixById(id: string, silent?: boolean): boolean;
   togglePlay(): void;
@@ -70,11 +72,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const mixes = chatStore.listMixes();
   const currentMix = mixes[mixIndex] || null;
+  // Микс с реальным аудио (RAVIX) играется элементом Audio, демо — таймером.
+  const audioUrl = currentMix?.audioUrl || null;
+  const duration = currentMix?.durationSec || MIX_DURATION;
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const showQueuedMix = useCallback(
     (index: number, silent = false) => {
       const track = chatStore.listMixes()[index];
       if (!track) return;
+      // Смена микса: остановить прежнее аудио и начать с нуля.
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
       setMixIndex(index);
       setPlayhead(0);
       setPlaying(false);
@@ -104,26 +115,57 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  // Таймер воспроизведения: активен только когда playing, всегда очищается.
+  // Таймер демо-воспроизведения: активен только когда playing и нет аудио.
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || audioUrl) return;
     const timer = window.setInterval(() => {
       setPlayhead((prev) => {
-        const next = Math.min(MIX_DURATION, prev + 1);
-        if (next >= MIX_DURATION) setPlaying(false);
+        const next = Math.min(duration, prev + 1);
+        if (next >= duration) setPlaying(false);
         return next;
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [playing]);
+  }, [playing, audioUrl, duration]);
+
+  // Реальное аудио: элемент создаётся на микс, события двигают playhead.
+  useEffect(() => {
+    if (!audioUrl) return;
+    if (!playing) {
+      audioRef.current?.pause();
+      return;
+    }
+    if (!audioRef.current) {
+      const el = new Audio(audioUrl);
+      el.preload = 'auto';
+      el.volume = volume / 100;
+      el.addEventListener('timeupdate', () => setPlayhead(el.currentTime));
+      el.addEventListener('ended', () => {
+        setPlaying(false);
+        setPlayhead(0);
+      });
+      el.addEventListener('error', () => {
+        setPlaying(false);
+        ui.notify('Не удалось загрузить аудио версии');
+      });
+      audioRef.current = el;
+    }
+    void audioRef.current.play().catch(() => setPlaying(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, audioUrl]);
+
+  // Громкость применяется к реальному аудио; демо-таймер громкость не имитирует.
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.volume = volume / 100;
+  }, [volume]);
 
   const togglePlay = useCallback(() => {
     setPlaying((prev) => {
       const next = !prev;
-      if (next && playhead >= MIX_DURATION) setPlayhead(0);
+      if (next && playhead >= duration) setPlayhead(0);
       return next;
     });
-  }, [playhead]);
+  }, [playhead, duration]);
 
   const togglePlayMix = useCallback(
     (mix: Mix) => {
@@ -141,6 +183,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const seek = useCallback((value: number) => {
     setPlayhead(value);
+    if (audioRef.current) audioRef.current.currentTime = value;
   }, []);
 
   const setVolume = useCallback((value: number) => {
@@ -187,6 +230,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playing,
       volume,
       mixesCount: mixes.length,
+      duration,
       showQueuedMix,
       showMixById,
       togglePlay,
@@ -206,6 +250,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playing,
       volume,
       mixes.length,
+      duration,
       showQueuedMix,
       showMixById,
       togglePlay,

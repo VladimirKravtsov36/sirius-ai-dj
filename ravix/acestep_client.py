@@ -52,14 +52,17 @@ class AceStepClient:
     def __init__(
         self,
         base_url: str,
-        api_key: str,
+        api_key: str = "",
         *,
         transport: httpx.AsyncBaseTransport | None = None,
         timeout: float = DEFAULT_TIMEOUT_S,
     ) -> None:
+        # Наш ACE-Step на RunPod работает без ключа (решение Ани, 23.12):
+        # заголовок ставим только если ключ задан.
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._http = httpx.AsyncClient(
             base_url=base_url,
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers=headers,
             transport=transport,
             timeout=timeout,
         )

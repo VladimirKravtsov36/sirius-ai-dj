@@ -1,12 +1,20 @@
-"""Агент: контракт и заглушка.
+"""Агент: контракт, заглушка и LLM-реализация.
 
-Реальный агент (PydanticAI + OpenRouter, инструменты `search_music` и `cover`,
-блок 06 §02) заменяет `StubAgent` за тем же интерфейсом `run_turn` — FastAPI
-не меняется. Роли треков и промпт назначает агент; сервер только проверяет
-записи и применяет пресет.
+`LlmAgent` (PydanticAI + OpenRouter/Gemini, пакет `agent/`) заменяет `StubAgent`
+за тем же интерфейсом `run_turn` — FastAPI не меняется. Роли треков и промпт
+назначает агент; сервер только проверяет записи и применяет пресет.
+Какой агент включён, решает `build_llm_agent(settings)` (RAVIX_AGENT).
 """
 
-from .protocol import AgentReply, CoverPlan
+from .llm import LlmAgent, build_llm_agent
+from .protocol import Agent, AgentReply, CoverPlan
 from .stub import StubAgent
 
-__all__ = ["AgentReply", "CoverPlan", "StubAgent"]
+__all__ = [
+    "Agent",
+    "AgentReply",
+    "CoverPlan",
+    "LlmAgent",
+    "StubAgent",
+    "build_llm_agent",
+]

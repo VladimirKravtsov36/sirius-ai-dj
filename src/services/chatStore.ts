@@ -407,13 +407,21 @@ export function createChatStore(adapter: StorageAdapter = createDefaultAdapter()
             : original.title + ' (копия)',
         createdAt: now,
         updatedAt: original.updatedAt,
-        messages: original.messages.map((m) => ({
-          id: generateId('msg'),
-          role: m.role,
-          text: m.text,
-          at: m.at,
-          mixId: m.mixId,
-        })),
+        messages: original.messages.map((message) => {
+          // Содержимое сохраняется полностью: вложения, рекомендации, выбранные песни.
+          // Новые id сообщений и глубокие копии полей — копия не связана с оригиналом.
+          const copyMessage: ChatMessage = {
+            id: generateId('msg'),
+            role: message.role,
+            text: message.text,
+            at: message.at,
+            mixId: message.mixId,
+          };
+          if (message.songs) copyMessage.songs = deepClone(message.songs);
+          if (message.selectedSong) copyMessage.selectedSong = deepClone(message.selectedSong);
+          if (message.audio) copyMessage.audio = deepClone(message.audio);
+          return copyMessage;
+        }),
         settings: deepClone(original.settings),
         context: deepClone(original.context),
       };

@@ -4,12 +4,15 @@
  */
 
 import { memo, useEffect } from 'react';
+import { useChatFlow } from '../../context/ChatFlowContext';
 import { useUI } from '../../context/UIContext';
 import { chatStore } from '../../hooks/useChatStore';
+import { rememberAudioUrl, resolveAudioSrc } from '../../services/audioPlayer';
 import { IconCopy, IconRename, IconTrash } from '../ui/icons';
 
 export const ChatMenu = memo(function ChatMenu() {
   const ui = useUI();
+  const { deleteChat } = useChatFlow();
   const menu = ui.chatMenu;
 
   // Клик мимо меню закрывает его; клик по кнопке-якорю обрабатывается отдельно.
@@ -50,11 +53,22 @@ export const ChatMenu = memo(function ChatMenu() {
       ui.startRename(chat.id);
     } else if (action === 'copy') {
       const copy = chatStore.copyChat(chat.id);
-      if (copy) ui.notify(`Копия создана: «${copy.title}»`);
+      if (copy) {
+        // Большие вложения (ObjectURL живут только в сессии) переезжают на
+        // новые id сообщений копии — доступ к ним сохраняется.
+        chat.messages.forEach((src, i) => {
+          const copiedMessage = copy.messages[i];
+          if (src.audio && !src.audio.data && copiedMessage) {
+            const url = resolveAudioSrc(src.id, null);
+            if (url) rememberAudioUrl(copiedMessage.id, url);
+          }
+        });
+        ui.notify(`Копия создана: «${copy.title}»`);
+      }
     } else if (action === 'delete') {
       void ui.confirm(chat.title).then((ok) => {
         if (ok) {
-          chatStore.deleteChat(chat.id);
+          deleteChat(chat.id); // отменяет отложенный ответ и освобождает аудио чата
           ui.notify('Чат удалён');
         }
       });

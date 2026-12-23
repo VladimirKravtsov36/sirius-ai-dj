@@ -18,7 +18,7 @@ import {
 import { chatStore, useChatState } from '../hooks/useChatStore';
 import { aiUrl } from '../services/config';
 import { askBackend, composeReply, prepareAudioFile, resolveSongs } from '../services/dj';
-import { rememberAudioUrl } from '../services/audioPlayer';
+import { rememberAudioUrl, releaseMessageAudio } from '../services/audioPlayer';
 import type { Song } from '../types';
 import { songLabel } from '../utils/format';
 import { usePlayerCore } from './PlayerContext';
@@ -47,6 +47,11 @@ interface ChatFlowValue {
   draft(chatId: string): ChatDraft;
   setDraftText(chatId: string, text: string): void;
   setDraftFile(chatId: string, file: File | null): void;
+  /**
+   * Удаление чата с полной очисткой: отменяет отложенный ответ диджея,
+   * останавливает воспроизведение его вложений и освобождает их ссылки.
+   */
+  deleteChat(chatId: string): void;
 }
 
 const ChatFlowContext = createContext<ChatFlowValue | null>(null);
@@ -84,11 +89,17 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
   const draft = useCallback((chatId: string) => drafts[chatId] ?? EMPTY_DRAFT, [drafts]);
 
   const setDraftText = useCallback((chatId: string, text: string) => {
-    setDrafts((prev) => ({ ...prev, [chatId]: { ...prev[chatId], text } }));
+    setDrafts((prev) => ({
+      ...prev,
+      [chatId]: { ...EMPTY_DRAFT, ...prev[chatId], text },
+    }));
   }, []);
 
   const setDraftFile = useCallback((chatId: string, file: File | null) => {
-    setDrafts((prev) => ({ ...prev, [chatId]: { ...prev[chatId], file } }));
+    setDrafts((prev) => ({
+      ...prev,
+      [chatId]: { ...EMPTY_DRAFT, ...prev[chatId], file },
+    }));
   }, []);
 
   // Таймеры сценария очищаются при размонтировании — без утечек.
@@ -102,6 +113,8 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
     (chatId: string) => {
       const ctx = chatStore.buildContext(chatId); // история ТОЛЬКО этого чата
       if (!ctx) return;
+      // Чат могли удалить, пока ответ готовится: отложенные шаги отменяются.
+      const chatAlive = () => !!chatStore.getChat(chatId);
       const userCount = ctx.messages.filter((m) => m.role === 'user').length;
 
       ui.setStage(chatId, 'thinking');
@@ -115,6 +128,10 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
 
       timers.current.push(
         window.setTimeout(() => {
+          if (!chatAlive()) {
+            ui.setStage(chatId, null);
+            return;
+          }
           ui.setStage(chatId, 'mixing');
 
           timers.current.push(
@@ -122,6 +139,12 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
               // Если подключён бэкенд — ему уходит тот же изолированный ctx;
               // при ошибке отвечает встроенная логика.
               Promise.resolve(aiUrl ? askBackend(ctx).catch(() => null) : null).then(async (remote) => {
+                if (!chatAlive()) {
+                  // Удаление чата отменяет отложенный ответ: никаких миксов и
+                  // переключений общего плеера.
+                  ui.setStage(chatId, null);
+                  return;
+                }
                 const local = composeReply(ctx);
                 const okRemote = !!remote && typeof remote.text === 'string' && !!remote.text.trim();
 
@@ -160,8 +183,8 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
 
   const sendPrompt = useCallback(
     async (chatId: string): Promise<boolean> => {
+      const draftValue = { ...EMPTY_DRAFT, ...draftsRef.current[chatId] };
       if (!chatId || ui.pending[chatId]) return false;
-      const draftValue = draftsRef.current[chatId] ?? EMPTY_DRAFT;
       const cleaned = draftValue.text.trim();
       const file = draftValue.file;
       if (!cleaned && !file) return false;
@@ -218,9 +241,22 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
     [askDJ, ui],
   );
 
+  const deleteChat = useCallback(
+    (chatId: string) => {
+      const chat = chatStore.getChat(chatId);
+      if (!chat) return;
+      const messageIds = chat.messages.map((m) => m.id);
+      chatStore.deleteChat(chatId);
+      // Остановить играющее вложение чата и освободить его ссылки.
+      releaseMessageAudio(messageIds);
+      ui.setStage(chatId, null); // отложенный ответ отменяется гардом в askDJ
+    },
+    [ui],
+  );
+
   const value = useMemo<ChatFlowValue>(
-    () => ({ sendPrompt, pickSong, draft, setDraftText, setDraftFile }),
-    [sendPrompt, pickSong, draft, setDraftText, setDraftFile],
+    () => ({ sendPrompt, pickSong, draft, setDraftText, setDraftFile, deleteChat }),
+    [sendPrompt, pickSong, draft, setDraftText, setDraftFile, deleteChat],
   );
 
   return <ChatFlowContext.Provider value={value}>{children}</ChatFlowContext.Provider>;

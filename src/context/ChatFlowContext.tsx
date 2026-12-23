@@ -15,7 +15,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { chatStore } from '../hooks/useChatStore';
+import { chatStore, useChatState } from '../hooks/useChatStore';
 import { aiUrl } from '../services/config';
 import { askBackend, composeReply, prepareAudioFile, resolveSongs } from '../services/dj';
 import { rememberAudioUrl } from '../services/audioPlayer';
@@ -24,18 +24,29 @@ import { songLabel } from '../utils/format';
 import { usePlayerCore } from './PlayerContext';
 import { useUI } from './UIContext';
 
+/** Черновик чата: текст композера и прикреплённый файл. */
+export interface ChatDraft {
+  text: string;
+  file: File | null;
+}
+
+const EMPTY_DRAFT: ChatDraft = { text: '', file: null };
+
 interface ChatFlowValue {
   /**
-   * Отправка сообщения из композера.
+   * Отправка черновика указанного чата.
    * Возвращает true, если сообщение принято (добавлено в чат и запущен диджей);
-   * false — чат занят или сообщение пустое: черновик в композере сохраняется.
+   * false — чат занят или черновик пуст: черновик сохраняется.
+   * chatId фиксируется в момент вызова: переключение чата во время подготовки
+   * аудио не меняет получателя, и черновик нового чата остаётся на месте.
    */
-  sendPrompt(text: string): Promise<boolean>;
+  sendPrompt(chatId: string): Promise<boolean>;
   /** Выбор песни из предложенного списка. */
   pickSong(song: Song): void;
-  /** Выбранный, но ещё не отправленный аудиофайл. */
-  attachedFile: File | null;
-  setAttachedFile(file: File | null): void;
+  /** Черновик указанного чата (текст + вложение). */
+  draft(chatId: string): ChatDraft;
+  setDraftText(chatId: string, text: string): void;
+  setDraftFile(chatId: string, file: File | null): void;
 }
 
 const ChatFlowContext = createContext<ChatFlowValue | null>(null);
@@ -52,7 +63,33 @@ const REPLY_STEP_DELAY = 1900;
 export function ChatFlowProvider({ children }: { children: ReactNode }) {
   const ui = useUI();
   const player = usePlayerCore();
-  const [attachedFile, setAttachedFile] = useState<File | null>(null);
+  // Черновики по chatId: у каждого чата свой текст и своё вложение.
+  const [drafts, setDrafts] = useState<Record<string, ChatDraft>>({});
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+
+  // Подписка на стор: черновики удалённых чатов подчищаются.
+  const storeState = useChatState();
+  useEffect(() => {
+    const ids = new Set(storeState.chats.map((c) => c.id));
+    setDrafts((prev) => {
+      const gone = Object.keys(prev).filter((id) => !ids.has(id));
+      if (!gone.length) return prev;
+      const next = { ...prev };
+      for (const id of gone) delete next[id];
+      return next;
+    });
+  }, [storeState.chats]);
+
+  const draft = useCallback((chatId: string) => drafts[chatId] ?? EMPTY_DRAFT, [drafts]);
+
+  const setDraftText = useCallback((chatId: string, text: string) => {
+    setDrafts((prev) => ({ ...prev, [chatId]: { ...prev[chatId], text } }));
+  }, []);
+
+  const setDraftFile = useCallback((chatId: string, file: File | null) => {
+    setDrafts((prev) => ({ ...prev, [chatId]: { ...prev[chatId], file } }));
+  }, []);
 
   // Таймеры сценария очищаются при размонтировании — без утечек.
   const timers = useRef<number[]>([]);
@@ -122,12 +159,11 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
   );
 
   const sendPrompt = useCallback(
-    async (text: string): Promise<boolean> => {
-      const cleaned = (text || '').trim();
-      const chatId = chatStore.getActiveChatId();
-      const file = attachedFile;
-
-      if (!chatId || ui.pending[chatId]) return false; // диджей занят — черновик сохраняется
+    async (chatId: string): Promise<boolean> => {
+      if (!chatId || ui.pending[chatId]) return false;
+      const draftValue = draftsRef.current[chatId] ?? EMPTY_DRAFT;
+      const cleaned = draftValue.text.trim();
+      const file = draftValue.file;
       if (!cleaned && !file) return false;
 
       let prepared = null;
@@ -137,7 +173,7 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
         : null;
 
       const msg = chatStore.addMessage(
-        chatId,
+        chatId, // chatId зафиксирован на момент отправки: переключение чата не меняет получателя
         'user',
         cleaned || (prepared ? 'Аудио: ' + prepared.name : ''),
         null,
@@ -146,11 +182,16 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
       // Большие файлы играют только в этой сессии (ObjectURL).
       if (prepared && msg && prepared.url) rememberAudioUrl(msg.id, prepared.url);
 
-      setAttachedFile(null);
+      // Черновик очищается у ИСХОДНОГО чата, черновик нового чата не трогается.
+      setDrafts((prev) => {
+        if (!(chatId in prev)) return prev;
+        const { [chatId]: _removed, ...rest } = prev;
+        return rest;
+      });
       askDJ(chatId);
       return true;
     },
-    [askDJ, attachedFile, ui],
+    [askDJ, ui],
   );
 
   const pickSong = useCallback(
@@ -178,8 +219,8 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<ChatFlowValue>(
-    () => ({ sendPrompt, pickSong, attachedFile, setAttachedFile }),
-    [sendPrompt, pickSong, attachedFile],
+    () => ({ sendPrompt, pickSong, draft, setDraftText, setDraftFile }),
+    [sendPrompt, pickSong, draft, setDraftText, setDraftFile],
   );
 
   return <ChatFlowContext.Provider value={value}>{children}</ChatFlowContext.Provider>;

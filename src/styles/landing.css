@@ -1,0 +1,204 @@
+/* Лендинг: editorial hero с виниловой пластинкой */
+/* ---------- RAVIX / editorial vinyl hero ---------- */
+.pl-hero{
+  isolation:isolate;
+  display:flex;
+  align-items:center;
+  justify-content:flex-start;
+  padding:110px clamp(28px,8.2vw,132px) 92px;
+  background:
+    radial-gradient(ellipse at 76% 48%,rgba(91,42,134,.22),transparent 35%),
+    radial-gradient(120% 90% at 50% -10%,#12163A 0%,#05060E 62%);
+}
+.pl-center{
+  width:min(52%,680px);
+  max-width:680px;
+  margin:0;
+  text-align:left;
+  z-index:3;
+}
+.pl-eyebrow{
+  display:flex;
+  align-items:center;
+  gap:13px;
+  letter-spacing:.24em;
+  font-size:11px;
+}
+.pl-eyebrow:before{
+  content:"";
+  width:30px;height:1px;background:#B14AED;display:inline-block;
+}
+.pl-title{
+  font-size:clamp(44px,5.7vw,86px);
+  line-height:1.02;
+  letter-spacing:-.065em;
+  margin:24px 0 24px;
+  max-width:720px;
+}
+.pl-title span{
+  display:block;
+  background:none;
+  color:#B14AED;
+  -webkit-text-fill-color:#B14AED;
+}
+.pl-sub{
+  margin:0 0 34px;
+  max-width:460px;
+  font-size:15px;
+  line-height:1.8;
+  color:#B8B1D0;
+}
+.pl-cta{
+  border-radius:999px;
+  padding:18px 38px;
+  background:#B14AED;
+  color:#080611;
+  box-shadow:0 12px 42px rgba(177,74,237,.22);
+  letter-spacing:.14em;
+  font-size:16px;
+}
+.pl-cta:after{content:none}
+.pl-cta:hover{background:#C77AFF;color:#080611}
+.pl-scroll{
+  left:clamp(28px,8.2vw,132px);
+  transform:none;
+  align-items:flex-start;
+  bottom:28px;
+  letter-spacing:.22em;
+}
+.ravix-vinyl-scene{
+  position:absolute;
+  z-index:2;
+  width:min(47vw,650px);
+  aspect-ratio:1;
+  right:clamp(24px,7vw,116px);
+  top:50%;
+  transform:translateY(-47%);
+  display:grid;
+  place-items:center;
+  pointer-events:none;
+}
+/* небольшое фиолетовое свечение под пластинкой: статичное, не вращается с диском */
+.ravix-vinyl-scene::before{
+  content:"";
+  position:absolute;
+  left:50%;top:58%;
+  width:78%;
+  aspect-ratio:1;
+  transform:translate(-50%,-50%);
+  border-radius:50%;
+  background:radial-gradient(circle,rgba(177,74,237,.55) 0%,rgba(177,74,237,.3) 46%,transparent 76%);
+  filter:blur(18px);
+}
+.ravix-vinyl{
+  position:relative;
+  width:78%;
+  aspect-ratio:1;
+  border-radius:50%;
+  overflow:hidden;
+  background:
+    radial-gradient(circle at 50% 50%,#17151e 0 9%,transparent 9.2%),
+    repeating-radial-gradient(circle at 50% 50%,#08080d 0 2px,#24212b 2.5px 3.2px,#09090f 3.8px 5.2px),
+    radial-gradient(circle,#26222d,#050509 70%);
+  box-shadow:
+    0 35px 90px rgba(0,0,0,.68),
+    0 0 0 1px rgba(221,199,255,.16),
+    0 0 100px rgba(177,74,237,.17),
+    inset 0 0 55px rgba(0,0,0,.9);
+  animation:ravix-vinyl-spin 18s linear infinite;
+}
+.ravix-vinyl:before{
+  content:"";
+  position:absolute;inset:5.5%;
+  border-radius:50%;
+  border:1px solid rgba(255,255,255,.09);
+  box-shadow:inset 0 0 20px rgba(255,255,255,.025);
+}
+.ravix-vinyl-grooves{
+  position:absolute;inset:11%;
+  border-radius:50%;
+  background:repeating-radial-gradient(circle,#ffffff0a 0 1px,#0000 1.8px 5px);
+  opacity:.75;
+}
+.ravix-vinyl-shine{
+  position:absolute;inset:-10%;
+  border-radius:50%;
+  background:conic-gradient(from 220deg,transparent 0 18%,rgba(255,255,255,.13) 24%,transparent 31% 58%,rgba(177,74,237,.13) 65%,transparent 73%);
+  mix-blend-mode:screen;
+}
+.ravix-vinyl-label{
+  position:absolute;
+  width:29%;aspect-ratio:1;
+  left:50%;top:50%;transform:translate(-50%,-50%);
+  border-radius:50%;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  color:transparent;
+  background:#7136A8;
+  border:5px solid #111018;
+  box-shadow:0 0 0 1px rgba(255,255,255,.18),0 0 30px rgba(177,74,237,.22);
+  text-align:center;
+}
+.ravix-vinyl-label > *{display:none!important}
+.ravix-label-top,.ravix-label-bottom{
+  font:700 clamp(5px,.55vw,8px) 'Golos Text',sans-serif;
+  letter-spacing:.16em;
+}
+.ravix-label-mark{
+  font:800 clamp(30px,4vw,58px) 'Unbounded',sans-serif;
+  line-height:1.1;
+  text-shadow:0 3px 12px rgba(0,0,0,.3);
+}
+.ravix-vinyl-spindle{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:7px;height:7px;border-radius:50%;background:#EADCFB;
+  box-shadow:0 0 0 3px rgba(13,10,20,.8);
+}
+.ravix-vinyl-orbit{
+  position:absolute;border:1px solid rgba(177,74,237,.22);
+  border-radius:50%;aspect-ratio:1;
+}
+.ravix-orbit-one{width:94%;transform:rotate(-18deg) scaleY(.88)}
+.ravix-orbit-two{width:105%;border-color:rgba(255,255,255,.08);transform:rotate(22deg) scaleY(.88)}
+.ravix-vinyl-caption{
+  position:absolute;right:4%;bottom:8%;
+  color:#A99ABD;font:600 9px 'Golos Text',sans-serif;
+  letter-spacing:.2em;text-transform:uppercase;
+}
+.ravix-vinyl-caption span{color:#B14AED;margin-right:12px}
+@keyframes ravix-vinyl-spin{to{transform:rotate(360deg)}}
+@media(max-width:900px){
+  .pl-hero{padding:105px 7vw 100px;align-items:flex-start}
+  .pl-center{width:100%;max-width:680px;padding-top:7vh}
+  .pl-title{font-size:clamp(43px,8vw,72px);max-width:620px}
+  .pl-sub{max-width:420px}
+  .ravix-vinyl-scene{width:min(54vw,420px);right:2vw;top:auto;bottom:-6vw;transform:none;opacity:.72}
+  .ravix-vinyl-caption{display:none}
+  .pl-scroll{left:7vw}
+}
+@media(max-width:600px){
+  .pl-hero{min-height:100svh;padding:100px 24px 120px;align-items:flex-start}
+  .pl-center{padding-top:7vh;width:100%}
+  .pl-title{font-size:clamp(40px,11vw,60px);margin:20px 0}
+  .pl-sub{font-size:14px;max-width:330px;margin-bottom:26px}
+  .pl-cta{padding:16px 23px}
+  .ravix-vinyl-scene{width:76vw;right:-12vw;bottom:-8vw;opacity:.52}
+  .ravix-vinyl{width:82%}
+  .ravix-vinyl-label{border-width:3px}
+
+  .pl-scroll{bottom:22px}
+}
+@media(prefers-reduced-motion:reduce){
+  .ravix-vinyl{animation:none}
+}
+
+
+/* Keep the landing headline left-aligned and clear of the vinyl / body copy */
+.pl-hero{box-sizing:border-box;padding-left:clamp(24px,5vw,86px)!important;padding-right:clamp(24px,7vw,108px)!important}
+.pl-center{width:min(52%,680px)!important;max-width:680px!important;min-width:0}
+.pl-title{width:100%;max-width:620px;font-size:clamp(38px,5.1vw,76px)!important;line-height:1.06;letter-spacing:-.045em;overflow-wrap:normal;word-break:normal}
+.pl-title span{display:block;white-space:normal}
+.pl-scroll{left:clamp(24px,5vw,86px)!important}
+@media(max-width:900px){.pl-center{width:100%!important;max-width:680px!important}.pl-title{font-size:clamp(40px,8vw,68px)!important;max-width:620px}}
+@media(max-width:600px){.pl-hero{padding-left:24px!important;padding-right:24px!important}.pl-center{width:100%!important}.pl-title{font-size:clamp(36px,10vw,56px)!important;letter-spacing:-.04em}}
+/* Stronger left shift for the landing headline and its eyebrow / CTA */
+@media(min-width:601px){.pl-hero{padding-left:clamp(12px,1.5vw,28px)!important}.pl-scroll{left:clamp(12px,1.5vw,28px)!important}}

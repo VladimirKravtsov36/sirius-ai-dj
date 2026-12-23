@@ -1,0 +1,178 @@
+/* Небольшие дополнения React-версии поверх исходных стилей. */
+
+/* Приложение всегда занимает всю высоту окна (исходник задавал это на body). */
+#root {
+  min-height: 100vh;
+}
+
+/* Реагируем на системную настройку «меньше движения» для динамических элементов
+   React-версии (в исходных стилях аналогичные правила уже есть для лендинга). */
+@media (prefers-reduced-motion: reduce) {
+  .ravix-transition-disc,
+  .vinyl-disc.spinning,
+  .ravix-vinyl {
+    animation: none !important;
+  }
+}
+
+/* ============================================================================
+   Студия: фон светлее и насыщеннее — как на главной странице
+   (синевато-фиолетовое свечение сверху + мягкий пурпурный акцент).
+   ============================================================================ */
+body.page-studio {
+  background:
+    radial-gradient(ellipse at 76% 48%, rgba(91, 42, 134, 0.2), transparent 42%),
+    radial-gradient(130% 100% at 50% -10%, #1a1f52 0%, #10142f 45%, #05060e 78%);
+  background-attachment: fixed;
+}
+
+/* ============================================================================
+   Скроллбар чата в цветах сайта: фиолетовый бегунок на тёмно-синем треке.
+   ============================================================================ */
+.messages {
+  scrollbar-width: thin;
+  scrollbar-color: #8a35c9 rgba(12, 15, 38, 0.55);
+  scrollbar-gutter: stable;
+}
+.messages::-webkit-scrollbar {
+  width: 9px;
+}
+.messages::-webkit-scrollbar-button {
+  display: none;
+}
+.messages::-webkit-scrollbar-track {
+  background: rgba(12, 15, 38, 0.55);
+  border-radius: 12px;
+  border: 1px solid rgba(177, 74, 237, 0.16);
+}
+.messages::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, var(--acc2, #c77dff), var(--acc, #b14aed));
+  border-radius: 12px;
+  border: 2px solid rgba(12, 15, 38, 0.55);
+}
+.messages::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #d9a5ff, #c77dff);
+}
+
+/* ============================================================================
+   Статус диджея в чате: пузырёк «Думаю…» / «Ищу треки…» с живыми точками.
+   ============================================================================ */
+.dj-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.dj-status-dots {
+  display: inline-flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.dj-status-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--acc2, #c77dff);
+  opacity: 0.4;
+  animation: dj-status-dot 1.2s ease-in-out infinite;
+}
+.dj-status-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.dj-status-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes dj-status-dot {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dj-status-dots i {
+    animation: none;
+    opacity: 0.8;
+  }
+}
+
+/* ============================================================================
+   Плеер студии: пластинка в том же виде, что на главной (ravix-vinyl),
+   сильно крупнее прежней; вращается только во время воспроизведения.
+   ============================================================================ */
+
+/* В плеере пластинка не крутится сама по себе — только с классом .spinning. */
+.result-card .ravix-vinyl {
+  animation: none !important;
+}
+.result-card .ravix-vinyl.spinning {
+  animation: ravix-vinyl-spin 18s linear infinite !important;
+}
+
+/* Крупная пластинка у правого края плавающего плеера (десктоп). */
+.side-panel .result-card.show .vinyl-stage {
+  width: 820px !important;
+  height: 820px !important;
+  right: -350px !important;
+  top: -280px !important;
+}
+.side-panel .result-card.show .vinyl-stage .ravix-vinyl {
+  position: absolute !important;
+  width: 780px !important;
+  height: 780px !important;
+  right: 0 !important;
+  top: 20px !important;
+  max-width: none !important;
+}
+
+/* Мягкое фиолетовое свечение вокруг крупной пластинки. */
+.side-panel .result-card.show .vinyl-stage::before {
+  width: 900px !important;
+  height: 900px !important;
+  right: -60px !important;
+  top: -30px !important;
+  background: radial-gradient(
+    circle,
+    transparent 40%,
+    rgba(177, 74, 237, 0.09) 52%,
+    rgba(177, 74, 237, 0.16) 63%,
+    rgba(122, 84, 255, 0.1) 71%,
+    transparent 81%
+  ) !important;
+  filter: blur(38px) !important;
+}
+
+/* Узкие экраны: пластинка тоже крупнее прежней, свечение остаётся мягким. */
+@media (max-width: 700px) {
+  .side-panel .result-card.show .vinyl-stage {
+    width: 560px !important;
+    height: 560px !important;
+    right: -200px !important;
+    top: -190px !important;
+  }
+  .side-panel .result-card.show .vinyl-stage .ravix-vinyl {
+    width: 540px !important;
+    height: 540px !important;
+    right: 0 !important;
+    top: 10px !important;
+  }
+  .side-panel .result-card.show .vinyl-stage::before {
+    width: 620px !important;
+    height: 620px !important;
+    right: -50px !important;
+    top: -20px !important;
+    filter: blur(30px) !important;
+  }
+}
+
+/* Коллекция: та же пластинка, компактный размер под слот плеера. */
+.col-player .vinyl-stage .ravix-vinyl {
+  position: relative !important;
+  width: clamp(190px, 24vh, 240px) !important;
+  height: clamp(190px, 24vh, 240px) !important;
+  margin: 0 auto !important;
+}
+

@@ -1,0 +1,103 @@
+/* Premium-скин: глобальные правила, hero, рабочая область, адаптив */
+body{font-family:'Golos Text','Rubik',sans-serif;background:#05060E}
+.col-h2,.panel h2,.help-card h3,.confirm-card h3,.col-title,.col-empty h3,.help-sec h4,.brand-name{font-family:'Unbounded','Manrope',sans-serif;font-weight:700}
+h1,.col-h2{letter-spacing:-.02em}
+.brand-name{font-size:17px;letter-spacing:.06em}
+.brandmark,.pl-brand img{display:none}
+.eyebrow,.col-num,.subtle,.player-kicker,.ws-kicker{font-weight:600;letter-spacing:.2em}
+button{transition:filter .2s,transform .18s,background .2s,border-color .2s,box-shadow .2s}
+
+/* ---------- HERO ---------- */
+.pl-hero{position:relative;min-height:100vh;min-height:100svh;display:grid;place-items:center;overflow:hidden;background:radial-gradient(120% 90% at 50% -10%,#12163A 0%,#05060E 62%);padding:96px 24px 72px}
+.pl-bg{position:absolute;inset:0;pointer-events:none}
+.pl-glow{position:absolute;border-radius:50%;filter:blur(90px);opacity:.55}
+.pl-glow.g1{width:54vw;height:54vw;left:-14vw;top:-20vw;background:radial-gradient(circle,#2E1A63,transparent 70%);animation:pl-float 16s ease-in-out infinite alternate}
+.pl-glow.g2{width:42vw;height:42vw;right:-10vw;bottom:-8vw;background:radial-gradient(circle,rgba(177,74,237,.3),transparent 70%);animation:pl-float 21s ease-in-out infinite alternate-reverse}
+@keyframes pl-float{to{transform:translate(4%,6%) scale(1.07)}}
+.pl-particles i{position:absolute;width:3px;height:3px;border-radius:50%;background:var(--acc2);opacity:0;animation:pl-dot 9s linear infinite}
+@keyframes pl-dot{0%{transform:translateY(14px);opacity:0}22%{opacity:.45}100%{transform:translateY(-96px);opacity:0}}
+.pl-top{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:22px 32px;z-index:3}
+.pl-brand{display:flex;align-items:center;gap:10px;font-family:'Unbounded',sans-serif;font-weight:700;font-size:18px;letter-spacing:.05em;color:#F1EDFF}
+.pl-brand img{width:30px;height:30px;border-radius:10px;box-shadow:0 0 0 1px rgba(177,74,237,.45)}
+.pl-nav{display:flex;gap:6px}
+.pl-nav a{font:600 13px 'Golos Text',sans-serif;color:#B7ACE8;text-decoration:none;padding:8px 14px;border-radius:10px;transition:.2s}
+.pl-nav a:hover{color:#F1EDFF;background:rgba(177,74,237,.16)}
+.pl-center{position:relative;z-index:2;text-align:center;max-width:900px}
+.pl-eyebrow{font:700 12px 'Golos Text',sans-serif;letter-spacing:.34em;color:var(--acc2);text-transform:uppercase}
+.pl-title{font-family:'Unbounded',sans-serif;font-weight:800;font-size:clamp(27px,4.2vw,62px);line-height:1.04;letter-spacing:-.01em;color:#F1EDFF;text-transform:uppercase;margin:18px 0 22px}
+.pl-title span{font-size:clamp(40px,6.8vw,100px);display:inline-block;color:transparent;background:linear-gradient(92deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text}
+.pl-sub{font:400 16.5px/1.7 'Golos Text',sans-serif;color:#B7ACE8;max-width:600px;margin:0 auto 36px}
+.pl-cta{font:700 14.5px 'Golos Text',sans-serif;color:#fff;background:linear-gradient(135deg,var(--acc),#8a35c9);border:0;border-radius:12px;padding:17px 44px;cursor:pointer;letter-spacing:.08em;box-shadow:0 14px 44px rgba(177,74,237,.35);transition:.2s}
+.pl-cta:hover{transform:translateY(-2px);box-shadow:0 22px 64px rgba(177,74,237,.5);filter:brightness(1.06)}
+.pl-cta:active{transform:translateY(0)}
+.pl-scroll{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);font:700 10px 'Golos Text',sans-serif;letter-spacing:.3em;color:#8b81c9;text-transform:uppercase;display:flex;flex-direction:column;align-items:center;gap:8px;z-index:2}
+.pl-scroll span{width:1px;height:34px;background:linear-gradient(180deg,var(--acc),transparent);animation:pl-line 1.9s ease-in-out infinite}
+@keyframes pl-line{0%{transform:scaleY(0);transform-origin:top}45%{transform:scaleY(1);transform-origin:top}55%{transform:scaleY(1);transform-origin:bottom}100%{transform:scaleY(0);transform-origin:bottom}}
+
+/* ---------- РАБОЧАЯ ОБЛАСТЬ ---------- */
+.app{scroll-margin-top:0}
+.panel,.result-card,.col-card,.confirm-card,.help-card,.col-empty{border-radius:18px;border:1px solid var(--accLine);box-shadow:0 22px 54px rgba(3,4,12,.5)}
+.composer{border-radius:14px;background:rgba(5,6,14,.55);border:1px solid var(--accLine2);transition:border-color .2s,box-shadow .2s}
+.composer:focus-within{border-color:var(--acc);box-shadow:0 0 0 4px rgba(177,74,237,.15)}
+#prompt{font:400 14.5px 'Golos Text',sans-serif}
+.send,.new-chat-btn,.col-play,.help-ok,.confirm-delete,.col-go-studio,.pl-cta{border-radius:12px;background-image:linear-gradient(135deg,var(--acc),#8a35c9)}
+.send{box-shadow:0 10px 30px rgba(177,74,237,.3)}
+.chat-item{border-radius:12px;border-color:transparent;transition:background .18s}
+/* аватарки в чате убраны: пузыри на всю ширину */
+.bot-dot{display:none}
+/* кнопка «Помощь» внизу сайдбара */
+.help-entry{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border-radius:14px;background:var(--panelP);border:1px solid var(--accLine);cursor:pointer;color:var(--text);text-align:left;transition:background .2s,border-color .2s,transform .18s;font-family:'Golos Text',sans-serif}
+.help-entry:hover{background:rgba(177,74,237,.1);border-color:var(--accLine2);transform:translateY(-1px)}
+.help-entry-q{flex:0 0 30px;width:30px;height:30px;border-radius:10px;background:linear-gradient(135deg,var(--acc),#8a35c9);color:#fff;font:800 15px 'Golos Text',sans-serif;display:grid;place-items:center;box-shadow:0 8px 20px rgba(177,74,237,.3)}
+.help-entry-label{display:flex;flex-direction:column;gap:2px;min-width:0}
+.help-entry-label b{font:700 13px 'Golos Text',sans-serif;color:var(--text)}
+.help-entry-label small{font:400 11px 'Golos Text',sans-serif;color:var(--muted)}
+/* свечение у кнопок убрано */
+.pl-cta,.pl-cta:hover,.pl-cta:active,.send,.new-chat-btn,.col-play,.help-ok,.confirm-delete,.col-go-studio,.help-entry-q,.main-play,.mix-chip{box-shadow:none!important}
+.chat-item.active{background:rgba(177,74,237,.14);border:1px solid rgba(177,74,237,.28)}
+.chat-item.active::before{background:linear-gradient(var(--acc),var(--acc2))}
+.chat-search{width:100%;margin:2px 0 12px;padding:10px 13px;border-radius:12px;background:rgba(5,6,14,.5);border:1px solid var(--accLine2);color:var(--text);font:400 13px 'Golos Text',sans-serif;outline:none;transition:border-color .2s,box-shadow .2s}
+.chat-search:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(177,74,237,.16)}
+.chat-search::placeholder{color:var(--muted)}
+.ws-head{align-items:flex-start;flex-direction:column;gap:2px}
+.ws-kicker{font:600 10px 'Golos Text',sans-serif;letter-spacing:.22em;color:var(--acc2);text-transform:uppercase}
+.ws-chat-title{font:700 19px 'Golos Text',sans-serif;color:var(--text);margin:2px 0 0;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.gen-chips{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.gen-chips button{padding:8px 13px;border-radius:10px;background:rgba(177,74,237,.1);border:1px solid rgba(177,74,237,.22);color:#d9ccff;font:500 12.5px 'Golos Text',sans-serif;cursor:pointer}
+.gen-chips button:hover{background:rgba(177,74,237,.24);color:#fff;transform:translateY(-1px)}
+/* звуковая волна над плеером убрана */
+.player-viz{display:none}
+
+.side-panel .panel{display:none}
+.player-empty{padding:42px 22px;text-align:center;border:1px dashed var(--accLine2);border-radius:18px;margin-bottom:16px;background:rgba(18,22,58,.35)}
+.pe-art{width:52px;height:52px;margin:0 auto 12px;border-radius:16px;background:linear-gradient(135deg,var(--acc),var(--sec));display:grid;place-items:center;font-size:22px;color:#fff;box-shadow:0 12px 32px rgba(177,74,237,.3)}
+.player-empty h3{font:700 15px 'Golos Text',sans-serif;margin:0 0 6px;color:var(--text)}
+.player-empty p{font:400 12.5px/1.55 'Golos Text',sans-serif;color:var(--muted);margin:0}
+.bottom-nav{background:rgba(5,6,14,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-top:1px solid var(--accLine)}
+.bn-btn.active{color:var(--acc2);background:rgba(177,74,237,.14)}
+
+/* ---------- ПЛАНШЕТ ---------- */
+@media(max-width:1100px) and (min-width:851px){
+  .content-grid{grid-template-columns:1fr}
+  .side-panel{grid-column:1;display:block;margin-top:16px}
+}
+
+/* ---------- ДЕСКТОП: липкие колонки ---------- */
+@media(min-width:851px){
+  .sidebar{position:sticky;top:0;height:100vh;overflow-y:auto}
+  .side-panel{position:sticky;top:16px;align-self:start}
+}
+
+/* ---------- МОБИЛЬНЫЙ HERO ---------- */
+@media(max-width:850px){
+  .pl-hero{padding:84px 18px 64px}
+  .pl-nav{display:none}
+  .pl-top{padding:18px 18px}
+  .pl-title{font-size:clamp(32px,9.6vw,52px)}
+  .pl-sub{font-size:14.5px}
+}
+
+/* ---------- ДОСТУПНОСТЬ: меньше движения ---------- */
+@media(prefers-reduced-motion:reduce){
+  .pl-glow,.pl-particles i,.pl-scroll span,.player-viz i,.mascot-wave i{animation:none!important}
+}

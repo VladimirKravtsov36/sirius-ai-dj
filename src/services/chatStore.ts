@@ -157,6 +157,11 @@ function validateMix(mix: unknown): Mix | null {
     chatId: typeof mix.chatId === 'string' ? mix.chatId : null,
     saved: mix.saved,
     createdAt: mix.createdAt as number,
+    audioUrl: typeof mix.audioUrl === 'string' && mix.audioUrl ? mix.audioUrl : null,
+    durationSec:
+      typeof mix.durationSec === 'number' && Number.isFinite(mix.durationSec)
+        ? mix.durationSec
+        : null,
   };
 }
 
@@ -284,7 +289,13 @@ export interface ChatStore {
     context: ChatContextData;
   } | null;
   clearSongs(chatId: string, messageId: string): boolean;
-  addMix(data: { name: string; source: string; chatId?: string | null }): Mix;
+  addMix(data: {
+    name: string;
+    source: string;
+    chatId?: string | null;
+    audioUrl?: string | null;
+    durationSec?: number | null;
+  }): Mix;
   getMix(id: string): Mix | null;
   listMixes(): Mix[];
   setMixSaved(id: string, saved: boolean): boolean;
@@ -543,6 +554,11 @@ export function createChatStore(adapter: StorageAdapter = createDefaultAdapter()
         chatId: typeof data?.chatId === 'string' ? data.chatId : null,
         saved: false,
         createdAt: Date.now(),
+        audioUrl: typeof data?.audioUrl === 'string' && data.audioUrl ? data.audioUrl : null,
+        durationSec:
+          typeof data?.durationSec === 'number' && Number.isFinite(data.durationSec)
+            ? data.durationSec
+            : null,
       };
       mutate((s) => ({ ...s, mixes: [...s.mixes, mix] }));
       return mix;

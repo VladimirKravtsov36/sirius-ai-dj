@@ -1,3 +1,11 @@
+# Python-сервис ravix/ (ветка infrastructure)
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.wav
+!tests/**/*.wav
+
 # Зависимости
 node_modules/
 

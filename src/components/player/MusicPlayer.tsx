@@ -11,7 +11,6 @@
 
 import { memo } from 'react';
 import { usePlayerCore, usePlayhead } from '../../context/PlayerContext';
-import { MIX_DURATION } from '../../services/dj';
 import { formatTime } from '../../utils/format';
 import { IconVolume } from '../ui/icons';
 
@@ -25,6 +24,7 @@ export const MusicPlayer = memo(function MusicPlayer() {
     toggleSave,
     downloadCurrent,
     seek,
+    duration,
   } = usePlayerCore();
   const playhead = usePlayhead();
 
@@ -65,14 +65,14 @@ export const MusicPlayer = memo(function MusicPlayer() {
           id="seekBar"
           type="range"
           min={0}
-          max={MIX_DURATION}
+          max={duration}
           value={playhead}
           onChange={(e) => seek(Number(e.target.value))}
           aria-label="Перемотка микса"
         />
         <div className="seek-times">
           <span>{formatTime(playhead)}</span>
-          <span>{formatTime(MIX_DURATION)}</span>
+          <span>{formatTime(duration)}</span>
         </div>
       </div>
 

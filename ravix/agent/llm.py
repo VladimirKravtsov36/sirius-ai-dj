@@ -44,14 +44,16 @@ REFERENCE_REQUIRED = (
 )
 
 
-def build_llm_agent(settings) -> LlmAgent | None:
+def build_llm_agent(settings, storage=None) -> LlmAgent | None:
     """Собрать агента из настроек; None — брать StubAgent.
 
     Режим RAVIX_AGENT: `auto` (по умолчанию) — LLM при наличии ключей моделей,
     иначе заглушка; `llm` — требует ключи (OPENROUTER_API_KEY/GEMINI_API_KEY),
     без них ошибка запуска; `stub` — всегда заглушка (отладка сервера).
+
+    IO: с Storage — Яндекс-каталог ravix (поиск/импорт/текст с диска); без
+    Storage — провайдеры пакета agent (для скриптов и отладки без каталога).
     """
-    from agent.providers import default_lyrics, default_resolve_audio, default_search
     from agent.runtime import turn_models
 
     mode = settings.agent_mode
@@ -64,12 +66,25 @@ def build_llm_agent(settings) -> LlmAgent | None:
                 "RAVIX_AGENT=llm, но ключей моделей нет: задайте "
                 "OPENROUTER_API_KEY или GEMINI_API_KEY")
         return None
+    if storage is not None:
+        from .catalog import Catalog
+
+        catalog = Catalog(storage)
+        search = catalog.search
+        resolve_audio = catalog.import_track
+        lyrics = lambda track_id: storage.get_lyrics(track_id)  # noqa: E731
+    else:
+        from agent.providers import default_lyrics, default_resolve_audio, default_search
+
+        search = default_search
+        resolve_audio = default_resolve_audio
+        lyrics = default_lyrics
     return LlmAgent(
         first,
         fallback_models=fallbacks,
-        search=default_search,
-        resolve_audio=default_resolve_audio,
-        lyrics=default_lyrics,
+        search=search,
+        resolve_audio=resolve_audio,
+        lyrics=lyrics,
         model_timeout=MODEL_TIMEOUT_S,
     )
 

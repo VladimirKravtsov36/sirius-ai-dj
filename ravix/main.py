@@ -80,7 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     storage = Storage(settings.data_root)
     sessions = Sessions(settings.password, Path(settings.data_root) / "sessions")
     # LLM-агент при наличии ключей моделей, иначе детерминированная заглушка.
-    agent: Agent = build_llm_agent(settings) or StubAgent()
+    agent: Agent = build_llm_agent(settings, storage) or StubAgent()
     ace = AceStepClient(settings.ace_url, settings.ace_key)
 
     async def on_finish(job, result_audio_id: str | None, error: str | None) -> None:

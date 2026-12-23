@@ -9,10 +9,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pydantic_ai.exceptions import ModelHTTPError  # noqa: E402
 
-import server.app as server  # noqa: E402
 from agent import ConversationContext  # noqa: E402
 from agent.core import build_agent  # noqa: E402
 from agent.prompts import user_prompt  # noqa: E402
+from agent.runtime import turn_models  # noqa: E402
 from agent.session import AgentDeps  # noqa: E402
 
 
@@ -35,7 +35,7 @@ async def attempt(label, model, text):
 
 
 async def main():
-    first, fallbacks = server._turn_models()
+    first, fallbacks = turn_models()
     chain = ([first] if first else []) + list(fallbacks)
     if not chain:
         print("No model keys loaded. Add a key with add-key.cmd (OpenRouter or Gemini).")

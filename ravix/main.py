@@ -2,7 +2,7 @@
 
 Запуск на Pod: python -m ravix.main  (или uvicorn ravix.main:create_app --factory --port 8011)
 Переменные окружения: RAVIX_PASSWORD, RAVIX_DATA (по умолчанию /workspace/ravix),
-ACESTEP_URL (127.0.0.1:18002), ACESTEP_API_KEY (или файл /opt/ace-team/key).
+ACESTEP_URL (127.0.0.1:18002), ACESTEP_API_KEY (необязателен: наш ACE-Step без ключа).
 Для тестов: create_app(Settings(...)) с подставленными зависимостями.
 """
 
@@ -71,8 +71,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     if not settings.password:
         raise RuntimeError("RAVIX_PASSWORD не задан")
-    if not settings.ace_key:
-        raise RuntimeError("ACESTEP_API_KEY не задан и файл ключа не найден")
+    # ACE-Step на RunPod работает без ключа (решение Ани, 23.12), поэтому
+    # пустой ACESTEP_API_KEY — норма, а не ошибка запуска.
 
     storage = Storage(settings.data_root)
     sessions = Sessions(settings.password, Path(settings.data_root) / "sessions")

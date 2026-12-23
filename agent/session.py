@@ -1,0 +1,91 @@
+"""Состояние диалога и разбор коротких ответов пользователя."""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+
+from pydantic import BaseModel, Field
+
+from yandex_music_search import TrackMatch
+
+from .outputs import AgentDecision, AudioRef, PendingChoice, PendingPlan, TrackOption, TrackRef
+
+
+SearchFn = Callable[[str], Sequence[TrackMatch]]
+ResolverFn = Callable[..., AudioRef]
+LyricsFn = Callable[[str], str | None]
+
+
+class ConversationContext(BaseModel):
+    """Всё состояние одного диалога; передаётся явно между ходами."""
+
+    selected: dict[str, TrackRef] = Field(default_factory=dict)
+    pending_choices: list[PendingChoice] = Field(default_factory=list)
+    pending_plan: PendingPlan | None = None
+    pending_interval: AgentDecision | None = None
+    last_edit: AgentDecision | None = None
+    history: list[str] = Field(default_factory=list)
+
+
+@dataclass
+class AgentDeps:
+    """Зависимости хода: каталог, резолвер, текст песни и то, что вернули инструменты."""
+
+    context: ConversationContext
+    search: SearchFn
+    resolve_audio: ResolverFn
+    lyrics: LyricsFn
+    search_results: dict[str, list[TrackOption]] = field(default_factory=dict)
+    resolved: dict[str, AudioRef] = field(default_factory=dict)
+    search_calls: list[str] = field(default_factory=list)
+    resolve_calls: list[str] = field(default_factory=list)
+
+
+_NUMBER_WORDS = {
+    "один": 1, "одна": 1, "первый": 1, "первая": 1,
+    "два": 2, "две": 2, "второй": 2, "вторая": 2,
+    "три": 3, "третий": 3, "третья": 3,
+    "четыре": 4, "четвёртый": 4, "четвертый": 4,
+    "пять": 5, "пятый": 5, "пятая": 5,
+    "first": 1, "second": 2, "third": 3,
+}
+_CONFIRM_PHRASES = {
+    "да", "давай", "да заменить", "давай заменить", "заменить",
+    "подтверждаю", "подтвердить", "подтверждаю замену",
+    "ок", "окей", "согласен", "согласна", "делай", "делай замену",
+}
+_REJECT_WORDS = {"нет", "отмена", "отменить", "стоп"}
+_PLAN_ID = re.compile(r"(?<![\w-])([0-9a-f]{8})(?![\w-])", re.IGNORECASE)
+
+
+def is_choice_message(message: str) -> bool:
+    text = message.strip().casefold()
+    return text.isdecimal() or text in _NUMBER_WORDS
+
+
+def choice_number(message: str) -> int | None:
+    text = message.strip().casefold()
+    if text.isdecimal():
+        return int(text)
+    return _NUMBER_WORDS.get(text)
+
+
+def is_confirmation(message: str) -> tuple[bool, str | None]:
+    """Только явное согласие с планом; «давай поменяем трек» — новый запрос."""
+    text = message.strip().casefold()
+    match = _PLAN_ID.search(text)
+    plan_id = match.group(1).lower() if match else None
+    cleaned = _PLAN_ID.sub(" ", text)
+    cleaned = re.sub(r"[^\w\s-]+", " ", cleaned, flags=re.UNICODE)
+    cleaned = " ".join(cleaned.split())
+    words = set(re.findall(r"[^\W\d_]+", cleaned, flags=re.UNICODE))
+    if words & _REJECT_WORDS:
+        return False, plan_id
+    return cleaned in _CONFIRM_PHRASES, plan_id
+
+
+def new_plan_id() -> str:
+    return uuid.uuid4().hex[:8]

@@ -27,22 +27,27 @@ body.page-studio {
 }
 
 /* ============================================================================
-   Раздел «Что RAVIX умеет сегодня»: подзаголовок и счётчик возможностей —
-   справа; лента плашек листается колесом мыши (см. FeaturesSection.tsx).
+   Раздел «Что RAVIX умеет сегодня»: заголовок чуть ниже, подзаголовок слева
+   в три строки, счётчик справа; лента плашек листается колесом мыши
+   (см. FeaturesSection.tsx).
    ============================================================================ */
+.ravix-info-inner > h2 {
+  margin-top: 20px !important;
+}
 .ravix-info-lead {
   margin-left: auto !important;
-  text-align: right !important;
+  max-width: 310px !important;
+  text-align: left !important;
 }
 .ravix-feature-count {
   justify-content: flex-end !important;
 }
-/* Лента без видимого скроллбара, плашки шире, снап мягче —
-   листание колесом мыши реализовано в FeaturesSection.tsx. */
+/* Лента без видимого скроллбара, плашки шире — листание колесом мыши
+   с плавным догоняющим движением (FeaturesSection.tsx). */
 .ravix-feature-grid {
   scrollbar-width: none !important;
   padding: 0 24px 14px !important;
-  scroll-snap-type: x proximity !important;
+  scroll-snap-type: none !important;
 }
 .ravix-feature-grid::-webkit-scrollbar {
   display: none !important;

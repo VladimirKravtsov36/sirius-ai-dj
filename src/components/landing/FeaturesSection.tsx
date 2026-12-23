@@ -8,22 +8,64 @@ export const FeaturesSection = memo(function FeaturesSection() {
   const gridRef = useRef<HTMLDivElement>(null);
 
   // Лента плашек листается колесом мыши: вертикальная прокрутка превращается
-  // в горизонтальную, а на краях ленты управление возвращается странице.
+  // в горизонтальную с плавным догоняющим движением (rAF). На краях ленты
+  // управление возвращается странице. Если rAF не тикает (вкладка не
+  // отрисовывается), позиция доводится страховочным таймером.
+  // prefers-reduced-motion — без анимации.
   useEffect(() => {
     const el = gridRef.current;
     if (!el) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let target = el.scrollLeft;
+    let rafId = 0;
+    let finishTimer = 0;
+
+    const stop = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (finishTimer) window.clearTimeout(finishTimer);
+      rafId = 0;
+      finishTimer = 0;
+    };
+
+    const glide = () => {
+      const diff = target - el.scrollLeft;
+      if (Math.abs(diff) < 1) {
+        el.scrollLeft = target;
+        stop();
+        return;
+      }
+      el.scrollLeft += diff * 0.16;
+      rafId = requestAnimationFrame(glide);
+    };
+
     const onWheel = (e: WheelEvent) => {
       if (el.scrollWidth <= el.clientWidth) return;
       const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
       if (!delta) return;
+      const max = el.scrollWidth - el.clientWidth;
       const atStart = el.scrollLeft <= 0 && delta < 0;
-      const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1 && delta > 0;
-      if (atStart || atEnd) return;
+      const atEnd = el.scrollLeft >= max - 0.5 && delta > 0;
+      if (atStart || atEnd) {
+        // на границах синхронизируем цель и отдаём скролл странице
+        target = Math.max(0, Math.min(max, el.scrollLeft));
+        return;
+      }
       e.preventDefault();
-      el.scrollLeft += delta * 1.4; // усилитель: один тик колеса ~150px
+      target = Math.max(0, Math.min(max, target + delta * 1.4));
+      stop();
+      if (reduce) {
+        el.scrollLeft = target;
+        return;
+      }
+      glide();
+      finishTimer = window.setTimeout(() => {
+        el.scrollLeft = target;
+        stop();
+      }, 400);
     };
+
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    return () => stop();
   }, []);
 
   return (

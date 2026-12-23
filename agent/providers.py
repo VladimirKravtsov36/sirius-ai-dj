@@ -12,7 +12,6 @@ from yandex_music_download import AudioDownloadError
 
 from .outputs import AudioRef
 
-GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
 GEMINI_MAX_OUTPUT_TOKENS = 1024
 ZAI_BASE_URL = "https://api.z.ai/api/paas/v4/"
 ORCAROUTER_BASE_URL = "https://api.orcarouter.ai/v1"
@@ -131,28 +130,16 @@ def _build_openai_compatible_model(*, api_key: str, model_name: str, base_url: s
     )
 
 
-def select_model(
-    model: Model | None = None,
-    *,
-    provider: str = "gemini",
-    model_name: str | None = None,
-) -> Model | None:
-    """Точка внедрения модели: явная модель важнее env, без env модель не выбирается."""
-    if model is not None:
-        return model
-
-    if provider not in {"gemini", "zai", "orcarouter"}:
-        raise ValueError(f"Unknown model provider: {provider}")
-    env_prefix = provider.upper()
-    api_key = os.getenv(f"{env_prefix}_API_KEY", "").strip()
-    model_name = (model_name or os.getenv(f"{env_prefix}_MODEL", "")).strip()
-    if not api_key or not model_name:
-        return None
-
+def build_model(*, provider: str, api_key: str, model_name: str) -> Model:
+    if provider == "openrouter":
+        from .openrouter import build_openrouter_model
+        return build_openrouter_model(api_key=api_key, model_name=model_name)
+    if provider == "gemini":
+        return _build_gemini_model(api_key=api_key, model_name=model_name)
     if provider == "zai":
         base_url = os.getenv("ZAI_BASE_URL", "").strip() or ZAI_BASE_URL
         return _build_openai_compatible_model(api_key=api_key, model_name=model_name, base_url=base_url)
     if provider == "orcarouter":
         base_url = os.getenv("ORCAROUTER_BASE_URL", "").strip() or ORCAROUTER_BASE_URL
         return _build_openai_compatible_model(api_key=api_key, model_name=model_name, base_url=base_url)
-    return _build_gemini_model(api_key=api_key, model_name=model_name)
+    raise ValueError(f"Unknown model provider: {provider}")

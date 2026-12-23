@@ -57,7 +57,7 @@ class ModelFallbackTests(unittest.IsolatedAsyncioTestCase):
         switches = []
         result = await run_turn(
             "в песне jingle bells добавь больше колоколов", context,
-            model=confused, fallback_models=[backup],
+            model=confused, fallback_model=backup,
             on_model_switch=lambda old, new, error: switches.append(error.reason),
             search=search, resolve_audio=resolve, lyrics=lambda track_id: "Текст песни",
         )
@@ -78,9 +78,9 @@ class ModelFallbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(downloaded, ["bells:2"])
         self.assertEqual(context.selected["source"].track_id, "bells:2")
 
-    async def test_switches_on_api_error_and_wrong_scope_before_preparing_audio(self):
+    async def test_switches_once_on_api_error_before_preparing_audio(self):
         def rate_limit(messages, info):
-            raise ModelHTTPError(429, "nemotron-ultra", {"detail": "private mock body"})
+            raise ModelHTTPError(429, "primary", {"detail": "private mock body"})
 
         calls = []
 
@@ -92,21 +92,16 @@ class ModelFallbackTests(unittest.IsolatedAsyncioTestCase):
         context = ConversationContext()
         answer = await run_turn(
             "В песне 67 добавь бас в начале.", context,
-            model=FunctionModel(rate_limit, model_name="nemotron-ultra"),
-            fallback_models=[
-                scripted("nemotron-super", {"action": "ask",
-                                            "reason": "Уточните, к какой песне применить изменение."}),
-                scripted("glm", {"action": "ready", "operation": "restyle_by_text",
-                                 "source_query": "67", "caption": "Add bass"}),
-            ],
+            model=FunctionModel(rate_limit, model_name="primary"),
+            fallback_model=scripted("backup", {"action": "ready", "operation": "restyle_by_text",
+                                               "source_query": "67", "caption": "Add bass"}),
             on_model_switch=lambda old, new, error: switches.append((old.model_name, new.model_name, error)),
             search=demo_search,
             resolve_audio=resolve,
             lyrics=lambda track_id: "Текст песни",
         )
         self.assertEqual([(old, new, error.reason) for old, new, error in switches], [
-            ("nemotron-ultra", "nemotron-super", "model_rate_limit"),
-            ("nemotron-super", "glm", "model_response_error"),
+            ("primary", "backup", "model_rate_limit"),
         ])
         self.assertNotIn("private mock body", switches[0][2].message)
         self.assertEqual(answer.kind, "ready")
@@ -155,7 +150,7 @@ class ModelFallbackTests(unittest.IsolatedAsyncioTestCase):
                                         "source_query": "67", "caption": "Jazz"})
         switches = []
         result = await run_turn("Сделай песню 67 джазовой.", ConversationContext(),
-                                model=current, fallback_models=[current],
+                                model=current, fallback_model=current,
                                 on_model_switch=lambda *args: switches.append(args),
                                 search=broken_search, resolve_audio=demo_audio)
         self.assertEqual(result.reason, "track_search_error")

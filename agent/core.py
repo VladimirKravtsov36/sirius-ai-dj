@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 
 from pydantic import ValidationError
 from pydantic_ai import Agent, Tool
@@ -27,7 +27,7 @@ from .outputs import (
     TurnResult,
 )
 from .prompts import SYSTEM_PROMPT, user_prompt
-from .providers import default_lyrics, default_resolve_audio, default_search, select_model
+from .providers import default_lyrics, default_resolve_audio, default_search
 from .session import (
     AgentDeps,
     ConversationContext,
@@ -487,7 +487,7 @@ async def run_turn(
     search: SearchFn | None = None,
     resolve_audio: ResolverFn | None = None,
     lyrics: LyricsFn | None = None,
-    fallback_models: Sequence[Model] = (),
+    fallback_model: Model | None = None,
     on_model_switch: ModelSwitch | None = None,
     model_timeout: float | None = None,
 ) -> TurnResult:
@@ -496,8 +496,14 @@ async def run_turn(
     if not message:
         return _error("Пустое сообщение.")
 
-    chosen_model = select_model(model)
-    if chosen_model is None:
+    if model is None:
+        from .runtime import load_models
+        configured = load_models(required=False)
+        if configured:
+            model = configured.primary
+            fallback_model = configured.fallback
+            model_timeout = configured.timeout
+    if model is None:
         result = _error("Модель LLM не настроена: передайте model (например, FunctionModel в тестах).")
         _remember(context, message, result)
         return result
@@ -540,7 +546,7 @@ async def run_turn(
         message, selected, context.history, source_query=source_query,
         previous_caption=previous_edit.caption if previous_edit and not new_source else None,
     )
-    models = (chosen_model, *fallback_models)
+    models = (model, fallback_model) if fallback_model is not None else (model,)
     for index, candidate in enumerate(models):
         response = await _request_decision(candidate, prompt, deps, model_timeout,
                                            use_music_tools=source_query is None)
@@ -558,7 +564,7 @@ async def run_turn(
             if wrong_scope:
                 response = _error("Модель запросила уточнение для уже указанного трека и правки.",
                                   reason="model_response_error")
-            elif incomplete and fallback_models:
+            elif incomplete and fallback_model is not None:
                 response = _error("Модель вернула неполный план.", reason="model_response_error")
             else:
                 result = await _apply_decision(response, context, deps)

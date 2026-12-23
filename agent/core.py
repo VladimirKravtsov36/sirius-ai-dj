@@ -276,9 +276,11 @@ async def _prepare_tracks(
                 options = await search_tracks(deps, alternate)
         except TrackSearchError as error:
             return _error(str(error), reason="track_search_error")
-        if not options:
+        cover_reference = role == "reference" and decision.operation is Operation.RESTYLE_BY_REFERENCE
+        if not options and not cover_reference:
             return _ask(f"По запросу «{query}» ничего не найдено. Уточните название или исполнителя.")
-        if len(options) > 1:
+        # Сохраняем кандидатов до выбора исходника, в том числе между ходами.
+        if len(options) > 1 or cover_reference:
             context.pending_choices.append(
                 PendingChoice(
                     role=role,  # type: ignore[arg-type]
@@ -296,6 +298,8 @@ async def _prepare_tracks(
 
     if context.pending_choices:
         pending = context.pending_choices[0]
+        if pending.role == "reference" and decision.operation is Operation.RESTYLE_BY_REFERENCE:
+            return None  # Образец выберем после подготовки исходника.
         role = pending.role
         if decision.operation is Operation.MIX_TRACKS:
             role = "первая песня" if role == "source" else "вторая песня"
@@ -308,6 +312,29 @@ async def _prepare_tracks(
     return None
 
 
+async def _resolve_reference(
+    pending: PendingChoice, context: ConversationContext, deps: AgentDeps,
+) -> TurnResult | None:
+    """Выбрать первую доступную запись из выдачи каталога, не раскрывая её в чате."""
+    source = context.selected["source"]
+    for option in pending.options:
+        ref = _to_ref("reference", pending.query, option)
+        if ref is None or ref.track_id == source.track_id:
+            continue
+        # resolve_track принимает только выбранные записи или однозначный результат.
+        context.selected["reference"] = ref
+        result = await resolve_track(deps, ref.track_id)
+        if result.ok and result.audio_id != source.audio_id:
+            ref.audio_id = result.audio_id
+            ref.resolved_duration_ms = result.duration_ms
+            return None
+        del context.selected["reference"]
+        if result.error_kind == "technical":
+            return _error("Не удалось подготовить образец. Попробуйте ещё раз.", reason="audio_prepare_error")
+    return _ask("Не удалось подобрать доступный образец. Уточните стиль или назовите другую песню.",
+                ask_kind=AskKind.AUDIO_UNAVAILABLE)
+
+
 async def _resolve_selected(
     decision: AgentDecision,
     context: ConversationContext,
@@ -317,7 +344,12 @@ async def _resolve_selected(
     if decision.operation.needs_second_track:
         roles.append("reference")
 
+    pending_reference = None
+    if decision.operation is Operation.RESTYLE_BY_REFERENCE and context.pending_choices:
+        pending_reference = context.pending_choices.pop(0)
     for role in roles:
+        if role == "reference" and pending_reference:
+            return await _resolve_reference(pending_reference, context, deps)
         ref = context.selected.get(role)
         if ref is None:
             return _ask(f"Трек для роли «{role}» ещё не выбран.")

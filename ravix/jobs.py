@@ -129,7 +129,11 @@ class JobManager:
         """Повтор подтверждённого сбоя теми же параметрами (тот же job_id)."""
         job.status = "running"
         job.error = None
+        job.task_id = None  # новая попытка не опрашивает предыдущую (ревью)
+        job.result_audio_id = None
         job.recipe["status"] = "running"
+        job.recipe.pop("task_id", None)
+        job.recipe.pop("error", None)
         self.drop_job_dir(job.job_id)
         src_copy, ref_copy = self.prepare_job_dir(job.job_id, src_path, ref_path)
         payload = dict(job.recipe.get("release") or {})
@@ -189,9 +193,15 @@ class JobManager:
     # --- фон --------------------------------------------------------------
     async def _run_job(self, job: Job, payload: dict) -> None:
         try:
-            job.task_id = self._ace.release_cover(payload)
+            job.task_id = await self._ace.release_cover(payload)
         except AceStepError as exc:
-            await self._fail(job, exc.kind, exc.detail)
+            # Потерянный ответ (таймаут/сеть) ≠ подтверждённый отказ: ACE-Step
+            # мог принять задачу и считает её на GPU. Помечаем unknown, не
+            # разрешаем повтор и не удаляем входные файлы.
+            if exc.kind in ("timeout", "network"):
+                await self._mark_unknown(job, exc.kind, exc.detail)
+            else:
+                await self._fail(job, exc.kind, exc.detail)
             return
         # task_id в recipe сразу: таймаут/рестарт → продолжаем опрашивать ту же задачу.
         job.recipe["task_id"] = job.task_id
@@ -212,7 +222,7 @@ class JobManager:
         while time.monotonic() < deadline:
             assert job.task_id
             try:
-                row = self._ace.query_result(job.task_id)
+                row = await self._ace.query_result(job.task_id)
             except AceStepError as exc:
                 # Сеть/ACE моргнул — продолжаем опрашивать ту же задачу.
                 LOGGER.warning("poll %s: %s", job.task_id, exc)
@@ -226,22 +236,20 @@ class JobManager:
                 await self._fail(job, "task_failed", f"ACE-Step вернул статус {status}")
                 return
             await asyncio.sleep(self._poll_interval)
-        job.status = "unknown"
-        job.error = "Задача не подтвердилась за лимит времени; task_id сохранён"
-        job.recipe.update(status="unknown", task_id=job.task_id, error=job.error)
-        self._storage.save_generation(job.job_id, job.recipe)
-        await self._on_finish(job, None, job.error)
+        await self._mark_unknown(job, "timeout", "Задача не подтвердилась за лимит времени")
 
     # --- завершение -------------------------------------------------------
     async def _complete(self, job: Job, row: dict[str, Any]) -> None:
         try:
+            # Результат проверяем до индексации: пустой/битый список —
+            # контролируемая ошибка, а не падение фоновой задачи с зависшим слотом.
             tracks = json.loads(row.get("result") or "[]")
-            file_query = tracks[0].get("file", "")
+            file_query = tracks[0].get("file", "") if isinstance(tracks, list) and tracks else ""
             if not file_query:
-                raise AceStepError("bad_response", "В результате нет ссылки на аудио")
-            audio = self._ace.download_audio(file_query)
+                raise AceStepError("bad_result", "ACE-Step не вернул ссылку на аудио")
+            audio = await self._ace.download_audio(file_query)
             info = check_wav(audio)
-        except (AceStepError, WavCheckError, ValueError, KeyError) as exc:
+        except (AceStepError, WavCheckError, ValueError, KeyError, IndexError) as exc:
             await self._fail(job, getattr(exc, "kind", "wav_rejected"),
                              str(getattr(exc, "detail", "") or exc))
             return
@@ -256,12 +264,43 @@ class JobManager:
         await self._on_finish(job, job.result_audio_id, None)
 
     async def _fail(self, job: Job, kind: str, detail: str) -> None:
+        """Подтверждённый сбой: повтор разрешён, входные файлы больше не нужны."""
         job.status = "failed"
         job.error = f"{kind}: {detail}"
         job.recipe.update(status="failed", task_id=job.task_id, error=job.error)
         self._storage.save_generation(job.job_id, job.recipe)
         self.drop_job_dir(job.job_id)
         await self._on_finish(job, None, job.error)
+
+    async def _mark_unknown(self, job: Job, kind: str, detail: str) -> None:
+        """Судьба задачи неизвестна: повтор запрещён, файлы сохранены до выяснения."""
+        job.status = "unknown"
+        job.error = f"{kind}: {detail}"
+        job.recipe.update(status="unknown", task_id=job.task_id, error=job.error)
+        self._storage.save_generation(job.job_id, job.recipe)
+        await self._on_finish(job, None, job.error)
+
+    def restore(self, job_id: str) -> Job | None:
+        """Ленивое восстановление задачи из recipe.json (ревью: retry после рестарта).
+
+        После рестарта в памяти остаются только running-задачи; failed/unknown
+        восстанавливаем при первом обращении. task_id не переносится: новая
+        попытка не должна опрашивать предыдущую.
+        """
+        if job_id in self._jobs:
+            return self._jobs[job_id]
+        recipe = self._storage.get_generation(job_id)
+        if not recipe or recipe.get("status") == "running":
+            return None
+        plan = dict(recipe.get("plan") or {})
+        if not plan:
+            return None
+        job = Job(job_id=job_id, sid=str(recipe.get("sid", "")),
+                  chat_id=str(recipe.get("chat_id", "")), plan=plan, recipe=recipe)
+        job.status = str(recipe.get("status", "unknown"))
+        job.attempts = int(recipe.get("attempts") or 0)
+        self._jobs[job_id] = job
+        return job
 
     def stop(self) -> None:
         for task in self._tasks.values():

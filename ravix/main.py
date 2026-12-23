@@ -19,7 +19,8 @@ from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import (HTMLResponse, JSONResponse, PlainTextResponse,
+                               Response, FileResponse)
 
 from .acestep_client import AceStepClient
 from .agent import AgentReply, StubAgent
@@ -79,27 +80,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ace = AceStepClient(settings.ace_url, settings.ace_key)
 
     async def on_finish(job, result_audio_id: str | None, error: str | None) -> None:
-        """Фоновое завершение задачи при закрытой вкладке: событие и снимок чата."""
+        """Фоновое завершение задачи при закрытой вкладке: событие и снимок чата.
+
+        Статус события = статусу задачи; повтор предлагается только для failed,
+        для unknown запуск не подтверждён и повтор временно недоступен (доска,
+        «Неудачный запуск»).
+        """
         chat = storage.load_chat(job.sid, job.chat_id)
         if chat is None:
             return
+        retryable = job.status == "failed"
         for event in chat.get("events", []):
             if event.get("job_id") == job.job_id and event.get("type") == "cover":
-                event["status"] = "done" if result_audio_id else "failed"
+                event["status"] = job.status
                 if result_audio_id:
                     event["result_audio_id"] = result_audio_id
                 else:
                     event["error"] = error
-                    event["retryable"] = True
-        if result_audio_id:
-            chat.setdefault("events", []).append(
-                {"type": "assistant", "text": "Версия готова — слушайте в плеере.",
-                 "ts": time.time()})
-        else:
-            chat.setdefault("events", []).append(
-                {"type": "assistant",
-                 "text": "Генерация не удалась. Повторите запрос теми же параметрами.",
-                 "ts": time.time()})
+                    event["retryable"] = retryable
+        text = {
+            "done": "Версия готова — слушайте в плеере.",
+            "failed": "Генерация не удалась. Повторите запрос теми же параметрами.",
+            "unknown": "ACE-Step не подтвердил запуск задачи; повтор временно недоступен.",
+        }.get(job.status, "Генерация завершилась нештатно.")
+        chat.setdefault("events", []).append({"type": "assistant", "text": text,
+                                              "ts": time.time()})
         if chat.get("active_job", {}).get("job_id") == job.job_id:
             chat["active_job"] = {"job_id": job.job_id, "status": job.status}
         chat["updated"] = time.time()
@@ -115,7 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             LOGGER.info("Возобновлён опрос задач: %s", resumed)
         yield
         jobs.stop()
-        ace.close()
+        await ace.aclose()
 
     app = FastAPI(title="AI DJ RAVIX", version="0.1.0", lifespan=lifespan)
 
@@ -195,6 +200,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not chat_id or (not message and not retry_job_id):
             raise HTTPException(422, "Нужны chat_id и message (или retry_job_id)")
         chat = _own_chat(sid, chat_id)
+        # seen_update (блок 06 §01): клиент подтверждает, что видел текущее
+        # состояние. Расхождение — 409 до любых записей (ревью: «Устаревший чат»).
+        seen = body.get("seen_update")
+        if seen is not None and abs(float(seen) - float(chat.get("updated", 0))) > 1e-9:
+            raise HTTPException(409, "Чат изменился — перечитайте состояние")
 
         if retry_job_id:
             return await _retry(sid, chat, retry_job_id)
@@ -205,7 +215,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         chat["updated"] = time.time()
 
     async def _retry(sid: str, chat: dict[str, Any], retry_job_id: str) -> dict[str, Any]:
-        job = jobs.get(retry_job_id)
+        # После рестарта в памяти живут только running; failed/unknown
+        # восстанавливаем лениво из recipe.json (ревью: «Повтор после рестарта»).
+        job = jobs.restore(retry_job_id)
         if job is None or job.sid != sid or job.chat_id != chat["id"]:
             raise HTTPException(404, "Задача не найдена")
         if job.status != "failed":
@@ -256,12 +268,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return src, ref
 
     def _with_reference_fallback(plan: dict[str, Any]) -> dict[str, Any]:
-        """Если главный референс недоступен — первый живой из запасных."""
-        candidates = [c for c in plan.get("reference_candidates", []) if c]
-        for candidate in candidates:
-            if storage.get_track(candidate) is not None:
-                plan["reference_track_id"] = candidate
-                break
+        """Основной референс всегда в приоритете: запасные — только если он
+        недоступен (ревью: не подменять живой референс). Исходник из кандидатов
+        исключается — кавер с самим собой не имеет смысла."""
+        candidates = [c for c in plan.get("reference_candidates", [])
+                      if c and c != plan["src_track_id"]]
+        if storage.get_track(plan["reference_track_id"]) is None:
+            for candidate in candidates:
+                if storage.get_track(candidate) is not None:
+                    plan["reference_track_id"] = candidate
+                    break
         return plan
 
     async def _launch(sid: str, chat: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
@@ -301,24 +317,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # --- аудио ------------------------------------------------------------
     @app.get("/audio/{audio_id}")
     async def audio(audio_id: str, request: Request) -> Response:
-        require_sid(request)
+        sid = require_sid(request)
         _check_id(audio_id)
-        path = _audio_path(audio_id)
+        path = _audio_path(audio_id, sid)
         if path is None:
             raise HTTPException(404, "Аудио не найдено")
-        data = path.read_bytes()
         headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600"}
         range_header = request.headers.get("range")
-        if range_header:
-            start, end = _parse_range(range_header, len(data))
-            headers["Content-Range"] = f"bytes {start}-{end}/{len(data)}"
-            return Response(data[start:end + 1], status_code=206, media_type="audio/wav",
-                            headers=headers)
-        return Response(data, media_type="audio/wav", headers=headers)
+        if not range_header:
+            # Полный файл — потоково, без чтения в память.
+            return FileResponse(path, media_type="audio/wav", headers=headers)
+        total = path.stat().st_size
+        start, end = _parse_range(range_header, total)
+        # Читаем только запрошенный диапазон: перемотка не грузит весь трек
+        # и не блокирует цикл событий (ревью P2).
+        with path.open("rb") as file:
+            file.seek(start)
+            data = file.read(end - start + 1)
+        headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+        return Response(data, status_code=206, media_type="audio/wav", headers=headers)
 
-    def _audio_path(audio_id: str) -> Path | None:
+    def _audio_path(audio_id: str, sid: str) -> Path | None:
+        """Сгенерированные версии — только владельцу (404 чужим, ревью P1);
+        треки каталога доступны всем вошедшим."""
         generation = storage.get_generation(audio_id)
-        if generation and generation.get("audio_path"):
+        if generation is not None:
+            if generation.get("sid") != sid or not generation.get("audio_path"):
+                return None
             return Path(generation["audio_path"])
         track = storage.get_track(audio_id)
         if track:

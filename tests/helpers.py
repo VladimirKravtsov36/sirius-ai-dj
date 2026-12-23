@@ -69,6 +69,9 @@ class FakeAceStep:
         if request.method == "GET" and path == "/health":
             return httpx.Response(200, json={"data": {"models_initialized": True}, "code": 200})
         if request.method == "POST" and path == "/release_task":
+            if self.fail_release == "timeout":
+                # Судьба задачи неизвестна: ACE-Step мог принять задание.
+                raise httpx.ConnectTimeout("fake: ответ потерян", request=request)
             if self.fail_release:
                 status = 401 if self.fail_release == "auth" else 500
                 return httpx.Response(status, json={"error": self.fail_release})

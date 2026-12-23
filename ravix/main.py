@@ -1,0 +1,363 @@
+"""FastAPI-сервис RAVIX-профиля (блок 06 доски): чаты, задания, аудио, вход.
+
+Запуск на Pod: python -m ravix.main  (или uvicorn ravix.main:create_app --factory --port 8011)
+Переменные окружения: RAVIX_PASSWORD, RAVIX_DATA (по умолчанию /workspace/ravix),
+ACESTEP_URL (127.0.0.1:18002), ACESTEP_API_KEY (или файл /opt/ace-team/key).
+Для тестов: create_app(Settings(...)) с подставленными зависимостями.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import time
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+
+from .acestep_client import AceStepClient
+from .agent import AgentReply, StubAgent
+from .jobs import JobManager, POLL_INTERVAL_S
+from .sessions import COOKIE_MAX_AGE_S, COOKIE_NAME, Sessions
+from .storage.files import Storage, new_id
+
+LOGGER = logging.getLogger(__name__)
+
+CYRILLIC = re.compile(r"[А-Яа-яЁё]")
+DEFAULT_DATA_ROOT = "/workspace/ravix"
+DEFAULT_ACE_URL = "http://127.0.0.1:18002"
+ACE_KEY_FILE = Path("/opt/ace-team/key")
+
+
+@dataclass
+class Settings:
+    data_root: str = DEFAULT_DATA_ROOT
+    password: str = ""
+    ace_url: str = DEFAULT_ACE_URL
+    ace_key: str = ""
+    tmp_root: str = "/tmp"
+    poll_interval: float = POLL_INTERVAL_S
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        key = os.environ.get("ACESTEP_API_KEY", "")
+        if not key and ACE_KEY_FILE.is_file():
+            key = ACE_KEY_FILE.read_text(encoding="utf-8").strip()
+        return cls(
+            data_root=os.environ.get("RAVIX_DATA", DEFAULT_DATA_ROOT),
+            password=os.environ.get("RAVIX_PASSWORD", ""),
+            ace_url=os.environ.get("ACESTEP_URL", DEFAULT_ACE_URL),
+            ace_key=key,
+            tmp_root=os.environ.get("RAVIX_TMP", "/tmp"),
+        )
+
+
+def detect_vocal_language(lyrics: str, metadata: dict[str, Any]) -> str:
+    """Язык вокала — от исходника: поле каталога или алфавит текста."""
+    lang = str(metadata.get("language") or "").strip()
+    if len(lang) == 2:
+        return lang
+    return "ru" if CYRILLIC.search(lyrics or "") else "en"
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    if not settings.password:
+        raise RuntimeError("RAVIX_PASSWORD не задан")
+    if not settings.ace_key:
+        raise RuntimeError("ACESTEP_API_KEY не задан и файл ключа не найден")
+
+    storage = Storage(settings.data_root)
+    sessions = Sessions(settings.password, Path(settings.data_root) / "sessions")
+    agent = StubAgent()
+    ace = AceStepClient(settings.ace_url, settings.ace_key)
+
+    async def on_finish(job, result_audio_id: str | None, error: str | None) -> None:
+        """Фоновое завершение задачи при закрытой вкладке: событие и снимок чата."""
+        chat = storage.load_chat(job.sid, job.chat_id)
+        if chat is None:
+            return
+        for event in chat.get("events", []):
+            if event.get("job_id") == job.job_id and event.get("type") == "cover":
+                event["status"] = "done" if result_audio_id else "failed"
+                if result_audio_id:
+                    event["result_audio_id"] = result_audio_id
+                else:
+                    event["error"] = error
+                    event["retryable"] = True
+        if result_audio_id:
+            chat.setdefault("events", []).append(
+                {"type": "assistant", "text": "Версия готова — слушайте в плеере.",
+                 "ts": time.time()})
+        else:
+            chat.setdefault("events", []).append(
+                {"type": "assistant",
+                 "text": "Генерация не удалась. Повторите запрос теми же параметрами.",
+                 "ts": time.time()})
+        if chat.get("active_job", {}).get("job_id") == job.job_id:
+            chat["active_job"] = {"job_id": job.job_id, "status": job.status}
+        chat["updated"] = time.time()
+        storage.save_chat(job.sid, job.chat_id, chat)
+
+    jobs = JobManager(storage, ace, on_finish, tmp_root=settings.tmp_root,
+                      poll_interval=settings.poll_interval)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        resumed = jobs.recover(storage.list_running_recipes())
+        if resumed:
+            LOGGER.info("Возобновлён опрос задач: %s", resumed)
+        yield
+        jobs.stop()
+        ace.close()
+
+    app = FastAPI(title="AI DJ RAVIX", version="0.1.0", lifespan=lifespan)
+
+    # --- вход и сессии ----------------------------------------------------
+    def require_sid(request: Request) -> str:
+        sid = request.cookies.get(COOKIE_NAME)
+        if not sessions.valid(sid):
+            raise HTTPException(401, "Требуется вход")
+        return sid
+
+    def _own_chat(sid: str, chat_id: str) -> dict[str, Any]:
+        _check_id(chat_id)
+        chat = storage.load_chat(sid, chat_id)
+        if chat is None:
+            raise HTTPException(404, "Чат не найден")
+        return chat
+
+    def _view(chat: dict[str, Any]) -> dict[str, Any]:
+        return {"id": chat["id"], "title": chat.get("title", "Новый чат"),
+                "updated": chat.get("updated", 0), "events": chat.get("events", []),
+                "active_job": chat.get("active_job")}
+
+    def _check_id(value: str) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", value):
+            raise HTTPException(422, "Некорректный идентификатор")
+
+    @app.post("/login")
+    async def login(request: Request) -> JSONResponse:
+        body = await request.json()
+        sid = sessions.login(str(body.get("password", "")))
+        if sid is None:
+            raise HTTPException(401, "Неверный пароль")
+        response = JSONResponse({"ok": True})
+        response.set_cookie(COOKIE_NAME, sid, max_age=COOKIE_MAX_AGE_S,
+                            httponly=True, samesite="lax", path="/")
+        return response
+
+    # --- чаты -------------------------------------------------------------
+    @app.get("/chats")
+    async def chats(request: Request) -> list[dict[str, Any]]:
+        return storage.list_chats(require_sid(request))
+
+    @app.post("/chats")
+    async def create_chat(request: Request) -> dict[str, Any]:
+        sid = require_sid(request)
+        chat_id = new_id("chat")
+        now = time.time()
+        chat = {"id": chat_id, "title": "Новый чат", "created": now, "updated": now,
+                "events": []}
+        storage.save_chat(sid, chat_id, chat)
+        return _view(chat)
+
+    @app.get("/chats/{chat_id}")
+    async def get_chat(chat_id: str, request: Request) -> dict[str, Any]:
+        return _view(_own_chat(require_sid(request), chat_id))
+
+    # --- задания ----------------------------------------------------------
+    @app.get("/jobs/{job_id}")
+    async def get_job(job_id: str, request: Request) -> dict[str, Any]:
+        sid = require_sid(request)
+        _check_id(job_id)
+        job = jobs.get(job_id)
+        if job is None or job.sid != sid:
+            raise HTTPException(404, "Задача не найдена")
+        return job.public_view()
+
+    # --- ход диалога ------------------------------------------------------
+    @app.post("/turns")
+    async def turns(request: Request) -> dict[str, Any]:
+        sid = require_sid(request)
+        body = await request.json()
+        chat_id = str(body.get("chat_id") or "")
+        message = str(body.get("message") or "").strip()
+        retry_job_id = str(body.get("retry_job_id") or "")
+        # Повтор допускает пустой message (клиент шлёт {chat_id, retry_job_id});
+        # обычный ход требует и то и другое.
+        if not chat_id or (not message and not retry_job_id):
+            raise HTTPException(422, "Нужны chat_id и message (или retry_job_id)")
+        chat = _own_chat(sid, chat_id)
+
+        if retry_job_id:
+            return await _retry(sid, chat, retry_job_id)
+        return await _turn(sid, chat, message)
+
+    def _append(chat: dict[str, Any], event: dict[str, Any]) -> None:
+        chat.setdefault("events", []).append({"ts": time.time(), **event})
+        chat["updated"] = time.time()
+
+    async def _retry(sid: str, chat: dict[str, Any], retry_job_id: str) -> dict[str, Any]:
+        job = jobs.get(retry_job_id)
+        if job is None or job.sid != sid or job.chat_id != chat["id"]:
+            raise HTTPException(404, "Задача не найдена")
+        if job.status != "failed":
+            raise HTTPException(409, f"Повтор недоступен: статус {job.status}")
+        if jobs.busy():
+            raise HTTPException(409, "Сервер занят, повторите позже")
+        src, ref = _resolve_tracks(chat, job.plan)
+        _append(chat, {"type": "user", "text": "Повторить генерацию"})
+        _mark_running(chat, job.job_id)
+        jobs.retry(job, src.audio_path, ref.audio_path)
+        chat["active_job"] = {"job_id": job.job_id, "status": "running"}
+        storage.save_chat(sid, chat["id"], chat)
+        return _view(chat)
+
+    async def _turn(sid: str, chat: dict[str, Any], message: str) -> dict[str, Any]:
+        pending = chat.get("pending_request")
+        if pending and not message.casefold().startswith("cover"):
+            # Текст прислал пользователь — продолжаем сохранённый план без LLM.
+            plan = dict(pending["plan"])
+            src_id = plan["src_track_id"]
+            storage.save_lyrics(src_id, message, sid)
+            chat.pop("pending_request", None)
+            plan = _with_reference_fallback(plan)
+            _append(chat, {"type": "user", "text": message})
+            return await _launch(sid, chat, plan)
+        reply: AgentReply = agent.run_turn(message, chat)
+        _append(chat, {"type": "user", "text": message})
+        if reply.kind != "cover_plan" or reply.plan is None:
+            _append(chat, {"type": "assistant", "text": reply.text or ""})
+            storage.save_chat(sid, chat["id"], chat)
+            return _view(chat)
+        plan = _with_reference_fallback({
+            "src_track_id": reply.plan.src_track_id,
+            "reference_track_id": reply.plan.reference_track_id,
+            "reference_candidates": list(reply.plan.reference_candidates),
+            "prompt": reply.plan.prompt,
+        })
+        return await _launch(sid, chat, plan)
+
+    def _resolve_tracks(chat: dict[str, Any], plan: dict[str, Any]):
+        """Оба аудиофайла обязательны; при промахе берём запасной референс."""
+        src = storage.get_track(plan["src_track_id"])
+        ref = storage.get_track(plan["reference_track_id"])
+        if src is None:
+            raise HTTPException(422, f"Запись {plan['src_track_id']} недоступна")
+        if ref is None:
+            raise HTTPException(422, f"Запись {plan['reference_track_id']} недоступна")
+        return src, ref
+
+    def _with_reference_fallback(plan: dict[str, Any]) -> dict[str, Any]:
+        """Если главный референс недоступен — первый живой из запасных."""
+        candidates = [c for c in plan.get("reference_candidates", []) if c]
+        for candidate in candidates:
+            if storage.get_track(candidate) is not None:
+                plan["reference_track_id"] = candidate
+                break
+        return plan
+
+    async def _launch(sid: str, chat: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+        if jobs.busy():
+            raise HTTPException(409, "Сервер занят — генерация выполняется, повторите позже")
+        src, ref = _resolve_tracks(chat, plan)
+        lyrics = storage.get_lyrics(plan["src_track_id"], sid)
+        if lyrics is None:
+            # needs_input: план сохранён, ждём текст в чате без нового вызова агента.
+            chat["pending_request"] = {"plan": plan, "reason": "lyrics_missing"}
+            _append(chat, {"type": "cover", "status": "needs_input",
+                           "reason": "lyrics_missing",
+                           "text": "У меня нет слов этой песни. Вставьте текст сообщением.",
+                           "src_track_id": plan["src_track_id"],
+                           "original_audio_id": plan["src_track_id"]})
+            storage.save_chat(sid, chat["id"], chat)
+            return _view(chat)
+        _append(chat, {"type": "assistant", "text": "Создаю новую версию трека…"})
+        job = jobs.submit(
+            sid=sid, chat_id=chat["id"], plan=plan,
+            lyrics=lyrics,
+            vocal_language=detect_vocal_language(lyrics, src.metadata),
+            src_path=src.audio_path, ref_path=ref.audio_path,
+        )
+        _append(chat, {"type": "cover", "status": "running", "job_id": job.job_id,
+                       "src_track_id": plan["src_track_id"],
+                       "original_audio_id": plan["src_track_id"]})
+        chat["active_job"] = {"job_id": job.job_id, "status": "running"}
+        storage.save_chat(sid, chat["id"], chat)
+        return _view(chat)
+
+    def _mark_running(chat: dict[str, Any], job_id: str) -> None:
+        for event in chat.get("events", []):
+            if event.get("job_id") == job_id and event.get("type") == "cover":
+                event["status"] = "running"
+
+    # --- аудио ------------------------------------------------------------
+    @app.get("/audio/{audio_id}")
+    async def audio(audio_id: str, request: Request) -> Response:
+        require_sid(request)
+        _check_id(audio_id)
+        path = _audio_path(audio_id)
+        if path is None:
+            raise HTTPException(404, "Аудио не найдено")
+        data = path.read_bytes()
+        headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600"}
+        range_header = request.headers.get("range")
+        if range_header:
+            start, end = _parse_range(range_header, len(data))
+            headers["Content-Range"] = f"bytes {start}-{end}/{len(data)}"
+            return Response(data[start:end + 1], status_code=206, media_type="audio/wav",
+                            headers=headers)
+        return Response(data, media_type="audio/wav", headers=headers)
+
+    def _audio_path(audio_id: str) -> Path | None:
+        generation = storage.get_generation(audio_id)
+        if generation and generation.get("audio_path"):
+            return Path(generation["audio_path"])
+        track = storage.get_track(audio_id)
+        if track:
+            return track.audio_path
+        return None
+
+    # --- статика-заглушка (UI отдельно от меня) ---------------------------
+    @app.get("/", response_class=HTMLResponse)
+    async def index() -> HTMLResponse:
+        return HTMLResponse("<!doctype html><title>AI DJ RAVIX</title>"
+                            "<h1>AI DJ RAVIX</h1><p>UI в разработке; API — блок 06 доски.</p>")
+
+    @app.get("/ravix.js", response_class=PlainTextResponse)
+    async def ravix_js() -> PlainTextResponse:
+        return PlainTextResponse("// Клиентский скрипт будет добавлен отдельно.\n",
+                                 media_type="application/javascript")
+
+    return app
+
+
+def _parse_range(header: str, total: int) -> tuple[int, int]:
+    match = re.fullmatch(r"bytes=(\d*)-(\d*)", header.strip())
+    if not match or (not match[1] and not match[2]):
+        raise HTTPException(416, "Неподдерживаемый Range")
+    if match[1]:
+        start = int(match[1])
+        end = min(int(match[2]) if match[2] else total - 1, total - 1)
+    else:  # суффиксный диапазон bytes=-N
+        start = max(total - int(match[2]), 0)
+        end = total - 1
+    if start > end or start >= total:
+        raise HTTPException(416, "Диапазон вне файла")
+    return start, end
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO)
+    uvicorn.run(create_app(Settings.from_env()), host="127.0.0.1", port=8011, workers=1)
+
+
+if __name__ == "__main__":
+    main()

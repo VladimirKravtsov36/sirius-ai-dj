@@ -1,0 +1,138 @@
+"""HTTP-клиент к ACE-Step XL Turbo (блок 06 §03): release_task → query_result → /v1/audio.
+
+Пресет блока 05 зафиксирован доской. Имена полей сверены с исходниками сервера
+(`release_task_models.py`): шаги называются `inference_steps`, а не `infer_steps`,
+как напечатано в блоке 05 доски.
+"""
+
+from __future__ import annotations
+
+import httpx
+
+DEFAULT_TIMEOUT_S = 60.0
+POLL_TIMEOUT_S = 60.0
+
+# Единый пресет генерации (блок 05 доски); от песни к песне меняются только
+# src_audio/lyrics/vocal_language/prompt и пути к файлам.
+COVER_PRESET: dict = {
+    "model": "acestep-v15-xl-turbo",
+    "task_type": "cover",
+    "audio_cover_strength": 0.5,
+    "cover_noise_strength": 0,
+    "inference_steps": 8,
+    "guidance_scale": 1,
+    "shift": 3,
+    "instrumental": False,
+    "thinking": False,
+    "use_format": False,
+    "use_cot_caption": False,
+    "use_cot_language": False,
+    "use_random_seed": False,
+    "seed": 20261219,
+    "batch_size": 1,
+    "audio_format": "wav",
+}
+
+
+class AceStepError(Exception):
+    """Ошибка ACE-Step; `kind` для рецепта и событий чата."""
+
+    def __init__(self, kind: str, detail: str = "") -> None:
+        super().__init__(detail or kind)
+        self.kind = kind
+        self.detail = detail
+
+
+class AceStepClient:
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        timeout: float = DEFAULT_TIMEOUT_S,
+    ) -> None:
+        self._http = httpx.Client(
+            base_url=base_url,
+            headers={"Authorization": f"Bearer {api_key}"},
+            transport=transport,
+            timeout=timeout,
+        )
+
+    def close(self) -> None:
+        self._http.close()
+
+    def health(self) -> dict:
+        data = self._request("GET", "/health")
+        return data
+
+    @staticmethod
+    def build_cover_payload(
+        *,
+        src_audio_path: str,
+        reference_audio_path: str,
+        prompt: str,
+        lyrics: str,
+        vocal_language: str,
+    ) -> dict:
+        """Полный запрос к /release_task: пресет блока 05 + данные кавера."""
+        return {
+            **COVER_PRESET,
+            "src_audio_path": src_audio_path,
+            "reference_audio_path": reference_audio_path,
+            "prompt": prompt,
+            "lyrics": lyrics,
+            "vocal_language": vocal_language,
+        }
+
+    def release_cover(self, payload: dict) -> str:
+        """Отправить cover-задачу, вернуть task_id."""
+        data = self._request("POST", "/release_task", json=payload)
+        task_id = (data or {}).get("task_id")
+        if not task_id:
+            raise AceStepError("bad_response", "В ответе нет task_id")
+        return str(task_id)
+
+    def query_result(self, task_id: str) -> dict:
+        """Строка результата: status 0 — в работе, 1 — готово, другое — ошибка.
+
+        Сверяем task_id ответа (блок 06 §03): строка должна быть про нашу задачу.
+        """
+        data = self._request("POST", "/query_result", json={"task_id_list": [task_id]})
+        rows = data if isinstance(data, list) else (data or {}).get("results") or []
+        if not rows:
+            raise AceStepError("bad_response", f"Нет результата по {task_id}")
+        row = rows[0]
+        if str(row.get("task_id", "")) != task_id:
+            raise AceStepError("bad_response",
+                               f"task_id не совпал: ждали {task_id}, пришли {row.get('task_id')}")
+        return row
+
+    def download_audio(self, file_query: str) -> bytes:
+        """Скачать WAV по ссылке из результата (`/v1/audio?path=...`)."""
+        try:
+            response = self._http.get(file_query)
+        except httpx.HTTPError as exc:
+            raise AceStepError("network", f"Не удалось скачать аудио: {exc}") from exc
+        if response.status_code == 401:
+            raise AceStepError("auth", "ACE-Step отклонил ключ (401)")
+        if response.status_code != 200:
+            raise AceStepError("bad_response", f"GET {file_query} → HTTP {response.status_code}")
+        return response.content
+
+    def _request(self, method: str, path: str, **kwargs) -> dict:
+        try:
+            response = self._http.request(method, path, **kwargs)
+        except httpx.TimeoutException as exc:
+            raise AceStepError("timeout", f"ACE-Step не ответил вовремя: {exc}") from exc
+        except httpx.HTTPError as exc:
+            raise AceStepError("network", f"ACE-Step недоступен: {exc}") from exc
+        if response.status_code == 401:
+            raise AceStepError("auth", "ACE-Step отклонил ключ (401)")
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise AceStepError("bad_response", f"Ответ не JSON: HTTP {response.status_code}") from exc
+        if response.status_code != 200 or body.get("code") not in (None, 200) or body.get("error"):
+            raise AceStepError("bad_response", f"{method} {path} → {body}")
+        return body.get("data") or {}

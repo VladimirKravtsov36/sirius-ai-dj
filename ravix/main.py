@@ -213,7 +213,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         if retry_job_id:
             return await _retry(sid, chat, retry_job_id)
-        return await _turn(sid, chat, message)
+        # player_version (блок 01 доски): «Для правки передаём номер версии».
+        player_version = body.get("player_version")
+        return await _turn(sid, chat, message, player_version)
 
     def _append(chat: dict[str, Any], event: dict[str, Any]) -> None:
         chat.setdefault("events", []).append({"ts": time.time(), **event})
@@ -237,7 +239,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         storage.save_chat(sid, chat["id"], chat)
         return _view(chat)
 
-    async def _turn(sid: str, chat: dict[str, Any], message: str) -> dict[str, Any]:
+    def _version_audio_id(chat: dict[str, Any], player_version: Any) -> str:
+        """Номер версии (1..N по готовым cover) → audio_id генерации.
+
+        Версия обязана принадлежать этому чату (готовые события считаются
+        только из его истории) — чужая или несуществующая версия даёт 422.
+        """
+        try:
+            number = int(player_version)
+        except (TypeError, ValueError):
+            raise HTTPException(422, "player_version должен быть номером версии")
+        done = [e for e in chat.get("events", [])
+                if e.get("type") == "cover" and e.get("status") == "done"]
+        if number < 1 or number > len(done):
+            raise HTTPException(422, f"Версия {player_version} недоступна: "
+                                     f"готовых версий {len(done)}")
+        audio_id = str(done[number - 1].get("result_audio_id") or "")
+        generation = storage.get_generation(audio_id) if audio_id else None
+        if not audio_id or generation is None or not generation.get("audio_path"):
+            raise HTTPException(422, f"Аудио версии {number} недоступно")
+        return audio_id
+
+    async def _turn(sid: str, chat: dict[str, Any], message: str,
+                    player_version: Any = None) -> dict[str, Any]:
+        edit_audio_id = (_version_audio_id(chat, player_version)
+                         if player_version is not None else None)
+        if edit_audio_id:
+            # Контекст выбранной версии доступен агенту в словаре чата
+            # (ревью: «передать её контекст агенту»).
+            chat["player_version"] = {"number": int(player_version),
+                                      "audio_id": edit_audio_id}
         pending = chat.get("pending_request")
         if pending and not message.casefold().startswith("cover"):
             # Текст прислал пользователь — продолжаем сохранённый план без LLM.
@@ -260,7 +291,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "reference_candidates": list(reply.plan.reference_candidates),
             "prompt": reply.plan.prompt,
         })
-        return await _launch(sid, chat, plan)
+        return await _launch(sid, chat, plan, edit_audio_id)
 
     def _resolve_tracks(chat: dict[str, Any], plan: dict[str, Any]):
         """Оба аудиофайла обязательны; при промахе берём запасной референс."""
@@ -285,7 +316,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     break
         return plan
 
-    async def _launch(sid: str, chat: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+    async def _launch(sid: str, chat: dict[str, Any], plan: dict[str, Any],
+                      edit_audio_id: str | None = None) -> dict[str, Any]:
         if jobs.busy():
             raise HTTPException(409, "Сервер занят — генерация выполняется, повторите позже")
         src, ref = _resolve_tracks(chat, plan)
@@ -300,12 +332,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                            "original_audio_id": plan["src_track_id"]})
             storage.save_chat(sid, chat["id"], chat)
             return _view(chat)
+        # Правка выбранной версии (ревью P1): исходник — WAV этой версии,
+        # маркер сохраняется в плане/рецепте.
+        src_path = src.audio_path
+        if edit_audio_id:
+            generation = storage.get_generation(edit_audio_id)
+            edit_path = Path(generation["audio_path"])
+            if not edit_path.is_file():
+                raise HTTPException(422, f"Аудио версии недоступно: {edit_audio_id}")
+            src_path = edit_path
+            plan = {**plan, "edit_version_audio_id": edit_audio_id}
         _append(chat, {"type": "assistant", "text": "Создаю новую версию трека…"})
         job = jobs.submit(
             sid=sid, chat_id=chat["id"], plan=plan,
             lyrics=lyrics,
             vocal_language=detect_vocal_language(lyrics, src.metadata),
-            src_path=src.audio_path, ref_path=ref.audio_path,
+            src_path=src_path, ref_path=ref.audio_path,
         )
         _append(chat, {"type": "cover", "status": "running", "job_id": job.job_id,
                        "src_track_id": plan["src_track_id"],

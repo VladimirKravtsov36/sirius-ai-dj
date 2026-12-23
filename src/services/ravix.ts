@@ -36,6 +36,16 @@ export class RavixUnauthorized extends Error {
   }
 }
 
+/** Ошибка API со статусом: 404 — чат/задача не найдены (например, смена сессии). */
+export class RavixApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 const PASSWORD_KEY = 'ravix-password';
 
 export function storedPassword(): string {
@@ -72,7 +82,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (res.status === 401) throw new RavixUnauthorized();
   const body = (await res.json().catch(() => null)) as unknown;
-  if (!res.ok) throw new Error(detailOf(body) || `Ошибка сервера: ${res.status}`);
+  if (!res.ok) throw new RavixApiError(res.status, detailOf(body) || `Ошибка сервера: ${res.status}`);
   return body as T;
 }
 
@@ -99,10 +109,21 @@ export async function getChat(chatId: string): Promise<RavixChatView> {
   return request(`/chats/${encodeURIComponent(chatId)}`);
 }
 
-export async function sendTurn(chatId: string, message: string): Promise<RavixChatView> {
+/** Ход диалога; playerVersion — правка выбранной версии (блок 01 доски). */
+export async function sendTurn(
+  chatId: string,
+  message: string,
+  playerVersion?: number,
+): Promise<RavixChatView> {
   return request('/turns', {
     method: 'POST',
-    body: JSON.stringify({ chat_id: chatId, message }),
+    body: JSON.stringify({
+      chat_id: chatId,
+      message,
+      ...(typeof playerVersion === 'number' && playerVersion >= 1
+        ? { player_version: playerVersion }
+        : {}),
+    }),
   });
 }
 

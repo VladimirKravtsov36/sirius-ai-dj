@@ -10,12 +10,15 @@ ready/error) и хранит своё состояние в `ConversationContext
   Важно: `EditPlan.source_id` ядра — это `AudioRef.audio_id` резолвера, поэтому
   резолвер обязан возвращать `audio_id == track_id` каталога ravix, иначе
   `cover_plan` промахнётся мимо Storage (проверяется в tests/test_llm_agent.py);
-- маппит результат: cover-план → `cover_plan`, остальное → текст в чат;
+- маппит результат: cover-план → `cover_plan`, остальное → текст в чат, с
+  нумерованным списком вариантов при выборе записи;
 - «нет слов исходника» сюда не попадает: план без лирики уходит на сервер, и
   существующий needs_input/pending_request (`ravix/main.py`) срабатывает как
   раньше — механику не дублируем;
 - сведение (mix_tracks) вне MVP (план Гоши, блок «Не входит в MVP»);
-- кавер без образца не запускаем (пункт 5.1: без выбора референса не берём).
+- кавер без образца: агент сам подбирает запись по описанию стиля (доска,
+  блок 02 «Как агент выбирает образец»); если подбор не удался — просит
+  назвать образец вручную (пункт 5.1: без выбора референс не берём).
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from .protocol import AgentReply, CoverPlan
 
 PROMPT_LIMIT = 512  # тот же контракт, что у заглушки (пункт 5.2 Гоши)
 STATE_KEY = "agent_state"  # ключ словаря чата с состоянием ConversationContext
+REFERENCE_PICKS = 5  # сколько кандидатов пробуем при автоподборе образца
 
 MIX_NOT_IN_MVP = (
     "Сведение двух треков пока не входит в MVP. Могу сделать кавер: назовите "
@@ -67,7 +71,7 @@ def build_llm_agent(settings, storage=None) -> LlmAgent | None:
                 "OPENROUTER_API_KEY или GEMINI_API_KEY")
         return None
     if storage is not None:
-        from .catalog import Catalog
+        from ..catalog import Catalog
 
         catalog = Catalog(storage)
         search = catalog.search
@@ -123,24 +127,56 @@ class LlmAgent:
             lyrics=self._lyrics,
         )
         chat[STATE_KEY] = context.model_dump(mode="json")
-        return _to_reply(result)
+        if result.kind == "ready" and result.plan is not None:
+            plan = result.plan
+            if plan.operation.is_cover:
+                return await self._cover_reply(plan)
+        return _text_reply(result)
+
+    async def _cover_reply(self, plan) -> AgentReply:
+        """cover-план → cover_plan; без референса подбираем по стилю (доска 02).
+
+        Кандидаты из поиска по описанию звучания резолвим по очереди: тихая или
+        недоступная запись пропускается; образец не может совпадать с исходником.
+        Ничего подходящего не нашлось — просим образец вручную.
+        """
+        caption = (plan.caption or "").strip()
+        if plan.reference_id:
+            return _cover_plan_reply(plan, plan.reference_id)
+        if not caption:
+            return AgentReply(kind="reply", text=REFERENCE_REQUIRED)
+        try:
+            matches = list(self._search(caption))[:REFERENCE_PICKS]
+        except Exception:  # noqa: BLE001 - сбой поиска не роняет ход
+            matches = []
+        for match in matches:
+            try:
+                ref = self._resolve_audio(match.track_id, duration_ms=match.duration_ms)
+            except Exception:  # noqa: BLE001 - пробуем следующую запись
+                continue
+            if ref.audio_id and ref.audio_id != plan.source_id:
+                return _cover_plan_reply(plan, ref.audio_id)
+        return AgentReply(kind="reply", text=REFERENCE_REQUIRED)
 
 
-def _to_reply(result: TurnResult) -> AgentReply:
-    """TurnResult ядра → ответ протокола ravix."""
-    if result.kind == "ready" and result.plan is not None:
-        plan = result.plan
-        if plan.operation.is_cover:
-            if not plan.reference_id:
-                return AgentReply(kind="reply", text=REFERENCE_REQUIRED)
-            return AgentReply(
-                kind="cover_plan",
-                plan=CoverPlan(
-                    src_track_id=plan.source_id,
-                    prompt=(plan.caption or "")[:PROMPT_LIMIT],
-                    reference_track_id=plan.reference_id,
-                ),
-            )
-        if plan.operation is Operation.MIX_TRACKS:
-            return AgentReply(kind="reply", text=MIX_NOT_IN_MVP)
-    return AgentReply(kind="reply", text=result.message or "")
+def _cover_plan_reply(plan, reference_id: str) -> AgentReply:
+    return AgentReply(
+        kind="cover_plan",
+        plan=CoverPlan(
+            src_track_id=plan.source_id,
+            prompt=(plan.caption or "")[:PROMPT_LIMIT],
+            reference_track_id=reference_id,
+        ),
+    )
+
+
+def _text_reply(result: TurnResult) -> AgentReply:
+    """ask/confirm/error/готовый не-cover план → текст, варианты — списком."""
+    if result.kind == "ready" and result.plan is not None \
+            and result.plan.operation is Operation.MIX_TRACKS:
+        return AgentReply(kind="reply", text=MIX_NOT_IN_MVP)
+    text = result.message or ""
+    if result.kind == "ask" and result.options:
+        lines = [f"{option.number}. {option.label}" for option in result.options]
+        text = "\n".join([text, *lines])
+    return AgentReply(kind="reply", text=text)

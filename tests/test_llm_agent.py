@@ -18,17 +18,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pydantic_ai.models.function import FunctionModel  # noqa: E402
 
 import ravix.main as main_module  # noqa: E402
-from agent.outputs import AudioRef, EditPlan, Operation, TurnResult  # noqa: E402
+from agent.outputs import AudioRef, ChoiceOption, EditPlan, Operation, TurnResult  # noqa: E402
 from ravix.agent.llm import (  # noqa: E402
     MIX_NOT_IN_MVP,
     PROMPT_LIMIT,
     REFERENCE_REQUIRED,
     STATE_KEY,
     LlmAgent,
-    _to_reply,
+    _cover_plan_reply,
+    _text_reply,
 )
 from tests.test_agent import FakeCatalog, FakeResolver, ScriptedModel, track  # noqa: E402
-from tests.conftest import login_async, make_chat_async, wait_release_async  # noqa: E402
+from tests.conftest import (  # noqa: E402
+    PASSWORD,
+    login_async,
+    make_chat_async,
+    wait_release_async,
+)
 
 CAPTION = "Jazz trio arrangement with upright bass and brushed drums, warm swing feel"
 
@@ -56,7 +62,7 @@ class TestMapping:
     """TurnResult → AgentReply без сети: чистый маппинг."""
 
     def test_cover_plan_maps_to_ravix_plan(self):
-        reply = _to_reply(TurnResult(kind="ready", message="", plan=cover_plan()))
+        reply = _cover_plan_reply(cover_plan(), "trk-ref-jazz")
         assert reply.kind == "cover_plan"
         assert reply.plan is not None
         assert reply.plan.src_track_id == "trk-src-ru"
@@ -70,28 +76,123 @@ class TestMapping:
             operation=Operation.RESTYLE_BY_REFERENCE, source_id="trk-src-ru",
             caption="x" * 700, reference_id="trk-ref-jazz",
             vocal_language="ru", duration_s=6)
-        reply = _to_reply(TurnResult(kind="ready", message="", plan=plan))
+        reply = _cover_plan_reply(plan, "trk-ref-jazz")
         assert reply.kind == "cover_plan"
         assert len(reply.plan.prompt) == PROMPT_LIMIT
-
-    def test_cover_without_reference_asks(self):
-        plan = cover_plan(operation=Operation.RESTYLE_BY_TEXT, reference_id=None)
-        reply = _to_reply(TurnResult(kind="ready", message="", plan=plan))
-        assert reply.kind == "reply"
-        assert reply.text == REFERENCE_REQUIRED
 
     def test_mix_tracks_refused(self):
         plan = cover_plan(operation=Operation.MIX_TRACKS, caption=None,
                           vocal_language=None, duration_s=None)
-        reply = _to_reply(TurnResult(kind="ready", message="", plan=plan))
+        reply = _text_reply(TurnResult(kind="ready", message="", plan=plan))
         assert reply.kind == "reply"
         assert reply.text == MIX_NOT_IN_MVP
 
     def test_ask_and_error_pass_message(self):
-        ask = _to_reply(TurnResult(kind="ask", message="Какой трек взять за исходник?"))
+        ask = _text_reply(TurnResult(kind="ask", message="Какой трек взять за исходник?"))
         assert ask.kind == "reply" and "исходник" in ask.text
-        error = _to_reply(TurnResult(kind="error", message="Модель недоступна, попробуйте позже."))
+        error = _text_reply(TurnResult(kind="error", message="Модель недоступна, попробуйте позже."))
         assert error.kind == "reply" and "Модель недоступна" in error.text
+
+    def test_ask_options_listed_with_numbers(self):
+        """Варианты записи видны в сообщении: версии различимы (ревью P1)."""
+        ask = _text_reply(TurnResult(
+            kind="ask", message="Выберите номер записи.",
+            options=[
+                ChoiceOption(number=1, label="Кино — Группа крови | Студийная | 3:20"),
+                ChoiceOption(number=2, label="Кино — Группа крови | Концертная | 4:01"),
+            ],
+        ))
+        assert ask.kind == "reply"
+        assert "1. Кино — Группа крови | Студийная" in ask.text
+        assert "2. Кино — Группа крови | Концертная" in ask.text
+
+
+class TestReferencePick:
+    """Без референса агент сам подбирает запись по описанию стиля (ревью P1)."""
+
+    def agent(self, catalog, resolver):
+        return LlmAgent(FunctionModel(ScriptedModel([READY_WITH_REFERENCE])),
+                        search=catalog, resolve_audio=resolver,
+                        lyrics=lambda _: "текст")
+
+    @pytest.mark.anyio
+    async def test_picks_resolved_reference_different_from_source(self):
+        from yandex_music_download import AudioUnavailableError
+
+        caption = CAPTION
+        catalog = FakeCatalog({caption: [track("r:bad", "Jazz Loop", ("Trio",), "Релиз"),
+                                         track("r:ok", "Jazz Demo", ("Trio",), "Релиз")]})
+
+        calls: list[str] = []
+
+        def resolver(track_id, *, duration_ms=None):
+            calls.append(track_id)
+            if track_id == "r:bad":
+                raise AudioUnavailableError("тихая запись")
+            return AudioRef(audio_id="trk-ref-jazz", duration_ms=duration_ms, track_id=track_id)
+
+        plan = cover_plan(operation=Operation.RESTYLE_BY_TEXT, reference_id=None,
+                          caption=caption)
+        reply = await self.agent(catalog, resolver)._cover_reply(plan)
+        assert reply.kind == "cover_plan"
+        assert reply.plan.reference_track_id == "trk-ref-jazz"
+        assert reply.plan.src_track_id == "trk-src-ru"
+        assert calls == ["r:bad", "r:ok"]  # тихая запись пропущена
+
+    @pytest.mark.anyio
+    async def test_without_candidates_asks_for_reference(self):
+        plan = cover_plan(operation=Operation.RESTYLE_BY_TEXT, reference_id=None)
+        reply = await self.agent(FakeCatalog({}), FakeResolver({}))._cover_reply(plan)
+        assert reply.kind == "reply"
+        assert reply.text == REFERENCE_REQUIRED
+
+    @pytest.mark.anyio
+    async def test_named_reference_is_kept(self):
+        plan = cover_plan()  # reference_id задан ядром
+        reply = await self.agent(FakeCatalog({}), FakeResolver({}))._cover_reply(plan)
+        assert reply.kind == "cover_plan"
+        assert reply.plan.reference_track_id == "trk-ref-jazz"
+
+
+class TestStartup:
+    """Запуск приложения с реальным агентом без подмен build_llm_agent (ревью P0)."""
+
+    def test_llm_mode_with_key_builds_catalog_agent(self, data_root, monkeypatch):
+        from ravix.agent.llm import LlmAgent, build_llm_agent
+        from ravix.storage.files import Storage
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        settings = main_module.Settings(data_root=str(data_root), password=PASSWORD,
+                                        ace_url="http://ace.test", ace_key="", agent_mode="llm")
+        agent = build_llm_agent(settings, Storage(data_root))
+        assert isinstance(agent, LlmAgent)
+
+    def test_llm_mode_app_serves(self, data_root, monkeypatch):
+        """create_app с RAVIX_AGENT=llm и ключом: без ModuleNotFoundError."""
+        from fastapi.testclient import TestClient
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        settings = main_module.Settings(data_root=str(data_root), password=PASSWORD,
+                                        ace_url="http://ace.test", ace_key="",
+                                        tmp_root=str(data_root.parent / "tmp"),
+                                        poll_interval=0.05, agent_mode="llm")
+        with TestClient(main_module.create_app(settings)) as client:
+            login_async_sync(client)
+
+    def test_auto_mode_without_key_falls_back_to_stub(self, data_root):
+        from fastapi.testclient import TestClient
+
+        settings = main_module.Settings(data_root=str(data_root), password=PASSWORD,
+                                        ace_url="http://ace.test", ace_key="",
+                                        tmp_root=str(data_root.parent / "tmp"), agent_mode="auto")
+        assert main_module.build_llm_agent(settings, None) is None
+        with TestClient(main_module.create_app(settings)) as client:
+            login_async_sync(client)
+
+
+def login_async_sync(client) -> None:
+    response = client.post("/login", json={"password": PASSWORD})
+    assert response.status_code == 200
 
 
 class TestStatePersistence:

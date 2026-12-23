@@ -147,3 +147,22 @@ ravix/
 Всё остальное (чаты, коллекция, сохранение, вложения до 600 КБ, переименование,
 копирование, удаление, поиск, справка, темы-переменные) работает полностью
 локально и переживает перезагрузку.
+
+---
+
+# Инфраструктура и сервис RAVIX (ветка `infrastructure`)
+
+Задачи Кирилла из блока 07 доски v2: RunPod, ACE-Step как HTTP-сервис, FastAPI + Storage, задания генерации. План работ и сверка с планом агента — `plans/infrastructure_plan.md`; требования — `holst-board.md`.
+
+| Файл / каталог | Назначение |
+| --- | --- |
+| `RunPod-XL-Turbo.md` | Инструкция по запуску ACE-Step 1.5 XL Turbo на RunPod: Pod с общим томом в `/workspace`, `bash /workspace/ravix-team/start.sh turbo`, health на `127.0.0.1:18002`, SSH-туннель с ноутбука, Bearer-ключ из `/opt/ace-team/key` |
+| `acestep_api_check.py` | Smoke-тест API без внешних зависимостей: `/health`, тестовое задание (10 с техно), скачивание WAV. Запуск при открытом SSH-туннеле: `python acestep_api_check.py --key <КЛЮЧ>` |
+| `setup_acestep_server.sh` | Установщик ACE-Step 1.5 + Demucs для vast.ai (референс; текущий RunPod-деплой использует `start.sh` с тома команды) |
+| `ravix/` | Сервис RAVIX-профиля: FastAPI (вход/чаты/задания/аудио по блоку 06), storage-снимки на Global Volume, задания `job_id`↔`task_id`, клиент ACE-Step с пресетом блока 05, проверка WAV, заглушка агента |
+| `tests/` | 29 pytest без GPU и сети: FakeAceStep + сеяные треки |
+| `scripts/seed_tracks.py` | Сеялка тестовых треков вместо каталога Яндекс Музыки |
+
+Текущее состояние: на pod 81.27.69.179 (RTX 4090) работают ACE-Step XL Turbo (`127.0.0.1:18002`, tmux `ravix-turbo`) и сервис `ravix/` (`127.0.0.1:8011`, tmux `ravix-kirill`); e2e-кавер сгенерирован, рестарт с восстановлением чата проверен. Наружу открыт только SSH.
+
+Запуск сервиса на pod'е: `python -m ravix.main` (переменные: `RAVIX_PASSWORD`, `RAVIX_DATA`, `ACESTEP_URL`, `ACESTEP_API_KEY`). Тесты: `python -m pytest tests/ -q` (нужны `pip install -r requirements.txt`).

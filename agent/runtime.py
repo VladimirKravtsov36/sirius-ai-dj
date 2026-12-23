@@ -1,38 +1,48 @@
-"""Цепочка моделей и настройки для сервера ravix и проверочных скриптов.
+"""Единая настройка моделей сервера и скрипта проверки."""
 
-Логика перенесена из server/app.py при интеграции (сам server/app.py на ветку
-не переезжает): выбор моделей по ключам в окружении нужен и адаптеру LlmAgent
-(ravix/agent/llm.py), и scripts/check_models.py.
-"""
-
-from __future__ import annotations
-
+import math
 import os
+from dataclasses import dataclass
 
 from pydantic_ai.models import Model
 
-from .openrouter import AUTO_OPENROUTER_MODELS, select_openrouter_model
-from .providers import GEMINI_DEFAULT_MODEL, select_model
+from .providers import build_model
 
-MODEL_TIMEOUT_S = 60.0
-
-
-def model_chain() -> list[Model]:
-    """Модели из ключей в окружении: OpenRouter (авто-список), затем Gemini."""
-    models: list[Model] = []
-    if os.getenv("OPENROUTER_API_KEY", "").strip():
-        try:
-            models.extend(select_openrouter_model(name) for name in AUTO_OPENROUTER_MODELS)
-        except (ValueError, ImportError):
-            pass
-    gemini_name = os.getenv("GEMINI_MODEL", "").strip() or GEMINI_DEFAULT_MODEL
-    gemini = select_model(provider="gemini", model_name=gemini_name)
-    if gemini is not None:
-        models.append(gemini)
-    return models
+DEFAULT_MODEL = "google/gemini-3.8-flash"
+DEFAULT_FALLBACK = "nvidia/nemotron-3.5-super-vl:free"
+DEFAULT_TIMEOUT = 20.0
 
 
-def turn_models() -> tuple[Model | None, list[Model]]:
-    """Первая модель и запасные; (None, []) — ключей нет."""
-    models = model_chain()
-    return (models[0], models[1:]) if models else (None, [])
+@dataclass(frozen=True)
+class AgentModels:
+    primary: Model
+    fallback: Model | None
+    timeout: float
+
+
+def load_models(*, required: bool = True) -> AgentModels | None:
+    provider = os.getenv("LLM_PROVIDER", "openrouter").strip().lower()
+    if provider not in {"openrouter", "gemini", "zai", "orcarouter"}:
+        raise ValueError("LLM_PROVIDER должен быть openrouter, gemini, zai или orcarouter")
+    primary = os.getenv("LLM_MODEL", DEFAULT_MODEL if provider == "openrouter" else "").strip()
+    if not primary:
+        raise ValueError("Укажите LLM_MODEL для выбранного провайдера")
+    default_backup = DEFAULT_FALLBACK if provider == "openrouter" and primary == DEFAULT_MODEL else ""
+    backup = os.getenv("LLM_FALLBACK_MODEL", default_backup).strip()
+    if backup == primary:
+        raise ValueError("LLM_FALLBACK_MODEL совпадает с LLM_MODEL")
+    timeout = float(os.getenv("LLM_TIMEOUT", str(DEFAULT_TIMEOUT)))
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("LLM_TIMEOUT должен быть положительным числом секунд")
+
+    key_name = f"{provider.upper()}_API_KEY"
+    key = os.getenv(key_name, "").strip()
+    if not key:
+        if required:
+            raise RuntimeError(f"Для LLM_PROVIDER={provider} задайте {key_name}")
+        return None
+
+    def build(name: str) -> Model:
+        return build_model(provider=provider, api_key=key, model_name=name)
+
+    return AgentModels(build(primary), build(backup) if backup else None, timeout)

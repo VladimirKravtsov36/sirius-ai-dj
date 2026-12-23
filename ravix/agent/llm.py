@@ -23,13 +23,13 @@ ready/error) и хранит своё состояние в `ConversationContext
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Any
 
 from pydantic_ai.models import Model
 
 from agent import ConversationContext, Operation, run_turn
 from agent.outputs import TurnResult
-from agent.runtime import MODEL_TIMEOUT_S
+from agent.runtime import DEFAULT_TIMEOUT, load_models
 from agent.session import LyricsFn, ResolverFn, SearchFn
 
 from .protocol import AgentReply, CoverPlan
@@ -51,24 +51,13 @@ REFERENCE_REQUIRED = (
 def build_llm_agent(settings, storage=None) -> LlmAgent | None:
     """Собрать агента из настроек; None — брать StubAgent.
 
-    Режим RAVIX_AGENT: `auto` (по умолчанию) — LLM при наличии ключей моделей,
-    иначе заглушка; `llm` — требует ключи (OPENROUTER_API_KEY/GEMINI_API_KEY),
-    без них ошибка запуска; `stub` — всегда заглушка (отладка сервера).
-
-    IO: с Storage — Яндекс-каталог ravix (поиск/импорт/текст с диска); без
-    Storage — провайдеры пакета agent (для скриптов и отладки без каталога).
+    В режиме auto отсутствие ключа выбранного провайдера включает заглушку.
+    В режиме llm ключ обязателен. Режим stub не читает настройки моделей.
     """
-    from agent.runtime import turn_models
-
-    mode = settings.agent_mode
-    if mode == "stub":
+    if settings.agent_mode == "stub":
         return None
-    first, fallbacks = turn_models()
-    if first is None:
-        if mode == "llm":
-            raise RuntimeError(
-                "RAVIX_AGENT=llm, но ключей моделей нет: задайте "
-                "OPENROUTER_API_KEY или GEMINI_API_KEY")
+    models = load_models(required=settings.agent_mode == "llm")
+    if models is None:
         return None
     if storage is not None:
         from ..catalog import Catalog
@@ -84,12 +73,12 @@ def build_llm_agent(settings, storage=None) -> LlmAgent | None:
         resolve_audio = default_resolve_audio
         lyrics = default_lyrics
     return LlmAgent(
-        first,
-        fallback_models=fallbacks,
+        models.primary,
+        fallback_model=models.fallback,
         search=search,
         resolve_audio=resolve_audio,
         lyrics=lyrics,
-        model_timeout=MODEL_TIMEOUT_S,
+        model_timeout=models.timeout,
     )
 
 
@@ -103,11 +92,11 @@ class LlmAgent:
         search: SearchFn,
         resolve_audio: ResolverFn,
         lyrics: LyricsFn,
-        fallback_models: Sequence[Model] = (),
-        model_timeout: float | None = MODEL_TIMEOUT_S,
+        fallback_model: Model | None = None,
+        model_timeout: float | None = DEFAULT_TIMEOUT,
     ) -> None:
         self._model = model
-        self._fallbacks = tuple(fallback_models)
+        self._fallback = fallback_model
         self._search = search
         self._resolve_audio = resolve_audio
         self._lyrics = lyrics
@@ -120,7 +109,7 @@ class LlmAgent:
         result = await run_turn(
             message, context,
             model=self._model,
-            fallback_models=self._fallbacks,
+            fallback_model=self._fallback,
             model_timeout=self._model_timeout,
             search=self._search,
             resolve_audio=self._resolve_audio,

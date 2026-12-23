@@ -23,7 +23,8 @@ from fastapi.responses import (HTMLResponse, JSONResponse, PlainTextResponse,
                                Response, FileResponse)
 
 from .acestep_client import AceStepClient
-from .agent import AgentReply, StubAgent
+from .agent import Agent, AgentReply, StubAgent
+from .agent.llm import build_llm_agent
 from .jobs import JobManager, POLL_INTERVAL_S
 from .sessions import COOKIE_MAX_AGE_S, COOKIE_NAME, Sessions
 from .storage.files import Storage, new_id
@@ -44,6 +45,7 @@ class Settings:
     ace_key: str = ""
     tmp_root: str = "/tmp"
     poll_interval: float = POLL_INTERVAL_S
+    agent_mode: str = "auto"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -56,6 +58,7 @@ class Settings:
             ace_url=os.environ.get("ACESTEP_URL", DEFAULT_ACE_URL),
             ace_key=key,
             tmp_root=os.environ.get("RAVIX_TMP", "/tmp"),
+            agent_mode=os.environ.get("RAVIX_AGENT", "auto"),
         )
 
 
@@ -76,7 +79,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     storage = Storage(settings.data_root)
     sessions = Sessions(settings.password, Path(settings.data_root) / "sessions")
-    agent = StubAgent()
+    # LLM-агент при наличии ключей моделей, иначе детерминированная заглушка.
+    agent: Agent = build_llm_agent(settings) or StubAgent()
     ace = AceStepClient(settings.ace_url, settings.ace_key)
 
     async def on_finish(job, result_audio_id: str | None, error: str | None) -> None:
@@ -243,7 +247,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             plan = _with_reference_fallback(plan)
             _append(chat, {"type": "user", "text": message})
             return await _launch(sid, chat, plan)
-        reply: AgentReply = agent.run_turn(message, chat)
+        reply: AgentReply = await agent.run_turn(message, chat)
         _append(chat, {"type": "user", "text": message})
         if reply.kind != "cover_plan" or reply.plan is None:
             _append(chat, {"type": "assistant", "text": reply.text or ""})

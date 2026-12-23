@@ -26,7 +26,7 @@ PROMPT_LIMIT = 512  # тот же контракт, что у настоящег
 
 
 class StubAgent:
-    def run_turn(self, message: str, chat: dict[str, Any]) -> AgentReply:
+    async def run_turn(self, message: str, chat: dict[str, Any]) -> AgentReply:
         text = message.strip()
         if text.casefold().startswith("cover"):
             plan = self._parse_cover(text)

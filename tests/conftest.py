@@ -54,6 +54,7 @@ def settings(data_root: Path) -> Settings:
         ace_key="test-ace-key",
         tmp_root=str(data_root.parent / "tmp"),
         poll_interval=0.05,
+        agent_mode="stub",  # детерминизм: LLM-агент проверяется отдельно
     )
 
 

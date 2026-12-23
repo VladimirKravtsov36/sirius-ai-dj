@@ -1,0 +1,269 @@
+"""Адаптер LlmAgent: TurnResult → AgentReply и e2e через /turns с FunctionModel.
+
+Сеть и GPU не используются: модель — FunctionModel со сценарием, поиск/скачивание
+— подменные каталог и резолвер, ACE-Step — FakeAceStep из conftest.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from pydantic_ai.models.function import FunctionModel  # noqa: E402
+
+import ravix.main as main_module  # noqa: E402
+from agent.outputs import AudioRef, EditPlan, Operation, TurnResult  # noqa: E402
+from ravix.agent.llm import (  # noqa: E402
+    MIX_NOT_IN_MVP,
+    PROMPT_LIMIT,
+    REFERENCE_REQUIRED,
+    STATE_KEY,
+    LlmAgent,
+    _to_reply,
+)
+from tests.test_agent import FakeCatalog, FakeResolver, ScriptedModel, track  # noqa: E402
+from tests.conftest import login_async, make_chat_async, wait_release_async  # noqa: E402
+
+CAPTION = "Jazz trio arrangement with upright bass and brushed drums, warm swing feel"
+
+READY_WITH_REFERENCE = {"output": {
+    "action": "ready", "operation": "restyle_by_reference",
+    "source_query": "Демо Знаешь ли ты", "reference_query": "Demo Jazz",
+    "caption": CAPTION,
+}}
+
+
+def cover_plan(**overrides) -> EditPlan:
+    fields = {
+        "operation": Operation.RESTYLE_BY_REFERENCE,
+        "source_id": "trk-src-ru",
+        "caption": "Jazz trio, upright bass, brushed drums",
+        "reference_id": "trk-ref-jazz",
+        "vocal_language": "ru",
+        "duration_s": 6,
+    }
+    fields.update(overrides)
+    return EditPlan(**fields)
+
+
+class TestMapping:
+    """TurnResult → AgentReply без сети: чистый маппинг."""
+
+    def test_cover_plan_maps_to_ravix_plan(self):
+        reply = _to_reply(TurnResult(kind="ready", message="", plan=cover_plan()))
+        assert reply.kind == "cover_plan"
+        assert reply.plan is not None
+        assert reply.plan.src_track_id == "trk-src-ru"
+        assert reply.plan.reference_track_id == "trk-ref-jazz"
+        assert reply.plan.prompt == "Jazz trio, upright bass, brushed drums"
+
+    def test_prompt_truncated_to_limit(self):
+        # EditPlan валидатор сам отвергает >512; адаптер режет на всякий случай
+        # (защита от будущих правок валидатора), поэтому план без валидации.
+        plan = EditPlan.model_construct(
+            operation=Operation.RESTYLE_BY_REFERENCE, source_id="trk-src-ru",
+            caption="x" * 700, reference_id="trk-ref-jazz",
+            vocal_language="ru", duration_s=6)
+        reply = _to_reply(TurnResult(kind="ready", message="", plan=plan))
+        assert reply.kind == "cover_plan"
+        assert len(reply.plan.prompt) == PROMPT_LIMIT
+
+    def test_cover_without_reference_asks(self):
+        plan = cover_plan(operation=Operation.RESTYLE_BY_TEXT, reference_id=None)
+        reply = _to_reply(TurnResult(kind="ready", message="", plan=plan))
+        assert reply.kind == "reply"
+        assert reply.text == REFERENCE_REQUIRED
+
+    def test_mix_tracks_refused(self):
+        plan = cover_plan(operation=Operation.MIX_TRACKS, caption=None,
+                          vocal_language=None, duration_s=None)
+        reply = _to_reply(TurnResult(kind="ready", message="", plan=plan))
+        assert reply.kind == "reply"
+        assert reply.text == MIX_NOT_IN_MVP
+
+    def test_ask_and_error_pass_message(self):
+        ask = _to_reply(TurnResult(kind="ask", message="Какой трек взять за исходник?"))
+        assert ask.kind == "reply" and "исходник" in ask.text
+        error = _to_reply(TurnResult(kind="error", message="Модель недоступна, попробуйте позже."))
+        assert error.kind == "reply" and "Модель недоступна" in error.text
+
+
+class TestStatePersistence:
+    """Состояние диалога живёт в chat[agent_state] между ходами адаптера."""
+
+    @pytest.mark.anyio
+    async def test_choice_resolved_on_next_turn(self):
+        catalog = FakeCatalog({
+            "Демо Знаешь ли ты": [
+                track("y:1", "Знаешь ли ты", ("Демо",), "Альбом"),
+                track("y:2", "Знаешь ли ты", ("Демо",), "Сингл"),
+            ],
+            "Demo Jazz": [track("y:ref", "Jazz Demo Loop", ("Demo Trio",), "Релиз")],
+        })
+        resolver = FakeResolver({"y:2": "trk-src-ru", "y:ref": "trk-ref-jazz"})
+        lyrics = lambda track_id: "Знаешь ли ты, ночью долгой"  # noqa: E731
+        agent = LlmAgent(FunctionModel(ScriptedModel([READY_WITH_REFERENCE])),
+                         search=catalog, resolve_audio=resolver, lyrics=lyrics)
+        chat: dict = {}
+
+        first = await agent.run_turn("Сделай Знаешь ли ты Демо джазовой как Demo Jazz", chat)
+        assert first.kind == "reply"  # выбор из двух записей
+        assert STATE_KEY in chat
+
+        second = await agent.run_turn("2", chat)
+        assert second.kind == "cover_plan"
+        assert second.plan.src_track_id == "trk-src-ru"
+        assert second.plan.reference_track_id == "trk-ref-jazz"
+        # Ядро передаёт резолверу длительность выбранной записи (мс из каталога).
+        assert resolver.calls == [("y:2", 200_000), ("y:ref", 200_000)]
+
+
+@pytest.fixture()
+def llm_app(fake_ace, monkeypatch):
+    """Приложение с LlmAgent на FunctionModel и подменными IO вместо Яндекса."""
+    catalog = FakeCatalog({
+        "Демо Знаешь ли ты": [track("y:src", "Знаешь ли ты", ("Демо",), "Альбом", 6000)],
+        "Demo Jazz": [track("y:ref", "Jazz Demo Loop", ("Demo Trio",), "Релиз", 6000)],
+    })
+    resolver = FakeResolver({"y:src": "trk-src-ru", "y:ref": "trk-ref-jazz"})
+    lyrics = lambda track_id: "Знаешь ли ты, ночью долгой\nНе гаснет свет в окне."  # noqa: E731
+
+    agent = LlmAgent(FunctionModel(ScriptedModel([READY_WITH_REFERENCE])),
+                     search=catalog, resolve_audio=resolver, lyrics=lyrics)
+    monkeypatch.setattr(main_module, "build_llm_agent", lambda settings: agent)
+    return agent
+
+
+@asynccontextmanager
+async def drive_llm_app(settings, fake_ace, monkeypatch, agent):
+    """Как drive_app, но с LLM-агентом вместо заглушки."""
+    import httpx
+
+    monkeypatch.setattr(main_module, "build_llm_agent", lambda s: agent)
+
+    def patched_client(base_url, api_key, **kwargs):
+        kwargs["transport"] = fake_ace.transport()
+        from ravix.acestep_client import AceStepClient
+        return AceStepClient(base_url, api_key, **kwargs)
+
+    monkeypatch.setattr(main_module, "AceStepClient", patched_client)
+    app = main_module.create_app(settings)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as async_client:
+            yield async_client
+
+
+async def wait_cover_done(client, chat_id: str, timeout: float = 5.0) -> dict:
+    """Опрос чата до завершения cover-события (done или failed)."""
+    import asyncio
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        chat = (await client.get(f"/chats/{chat_id}")).json()
+        covers = [e for e in chat["events"] if e.get("type") == "cover"]
+        if covers and covers[-1].get("status") in ("done", "failed"):
+            return covers[-1]
+        await asyncio.sleep(0.05)
+    raise TimeoutError("Задача не завершилась")
+
+
+class TestEndToEnd:
+    """Полный ход: сообщение → LLM-план → задача на FakeAceStep → готовый трек."""
+
+    @pytest.mark.anyio
+    async def test_message_reaches_gpu_and_player(self, settings, fake_ace, monkeypatch, llm_app):
+        import asyncio
+
+        async with drive_llm_app(settings, fake_ace, monkeypatch, llm_app) as client:
+            await login_async(client)
+            chat_id = await make_chat_async(client)
+            view = (await client.post("/turns", json={
+                "chat_id": chat_id,
+                "message": "Сделай Знаешь ли ты Демо джазовой как Demo Jazz",
+            })).json()
+
+            cover = [e for e in view["events"] if e.get("type") == "cover"][-1]
+            assert cover["status"] == "running"
+            assert view["active_job"]["status"] == "running"
+
+            await wait_release_async(fake_ace)
+            payload = fake_ace.release_payloads[0]
+            assert payload["prompt"] == CAPTION
+            assert payload["vocal_language"] == "ru"
+            assert payload["src_audio_path"].endswith("source.wav")
+            assert payload["reference_audio_path"].endswith("reference.wav")
+
+            done = await wait_cover_done(client, chat_id)
+            assert done["status"] == "done"
+
+            audio_id = done["result_audio_id"]
+            audio = await client.get(f"/audio/{audio_id}")
+            assert audio.status_code == 200
+            assert audio.headers["content-type"].startswith("audio/wav")
+
+    @pytest.mark.anyio
+    async def test_missing_lyrics_goes_through_needs_input(self, settings, fake_ace, monkeypatch):
+        import asyncio
+
+        catalog = FakeCatalog({
+            "Демо Знаешь ли ты": [track("y:src", "Знаешь ли ты", ("Демо",), "Альбом", 6000)],
+            "Demo Jazz": [track("y:ref", "Jazz Demo Loop", ("Demo Trio",), "Релиз", 6000)],
+        })
+        # Исходник без текста в каталоге (trk-no-lyrics сеется без lyrics.txt).
+        resolver = FakeResolver({"y:src": "trk-no-lyrics", "y:ref": "trk-ref-jazz"})
+        agent = LlmAgent(FunctionModel(ScriptedModel([READY_WITH_REFERENCE])),
+                         search=catalog, resolve_audio=resolver, lyrics=lambda _: None)
+
+        async with drive_llm_app(settings, fake_ace, monkeypatch, agent) as client:
+            await login_async(client)
+            chat_id = await make_chat_async(client)
+            view = (await client.post("/turns", json={
+                "chat_id": chat_id,
+                "message": "Сделай Знаешь ли ты Демо джазовой как Demo Jazz",
+            })).json()
+
+            cover = [e for e in view["events"] if e.get("type") == "cover"][-1]
+            assert cover["status"] == "needs_input"
+            assert "текст" in cover["text"].lower()
+
+            # Текст прислан сообщением — план продолжается без нового вызова LLM.
+            view = (await client.post("/turns", json={
+                "chat_id": chat_id, "message": "Знаешь ли ты, ночью долгой\nНе гаснет свет в окне.",
+            })).json()
+            assert view["active_job"]["status"] == "running"
+            await wait_release_async(fake_ace)
+
+            done = await wait_cover_done(client, chat_id)
+            assert done["status"] == "done"
+
+    @pytest.mark.anyio
+    async def test_model_failure_leaves_readable_reply(self, settings, fake_ace, monkeypatch):
+        from pydantic_ai.exceptions import ModelHTTPError
+        from pydantic_ai.models.function import AgentInfo
+        from pydantic_ai.messages import ModelMessage, ModelResponse
+
+        def broken(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            raise ModelHTTPError(429, "test-model", {"detail": "quota"})
+
+        agent = LlmAgent(FunctionModel(broken),
+                         search=FakeCatalog({}), resolve_audio=FakeResolver({}),
+                         lyrics=lambda _: None)
+        async with drive_llm_app(settings, fake_ace, monkeypatch, agent) as client:
+            await login_async(client)
+            chat_id = await make_chat_async(client)
+            view = (await client.post("/turns", json={
+                "chat_id": chat_id, "message": "Сделай что-нибудь джазовое",
+            })).json()
+            replies = [e for e in view["events"] if e.get("type") == "assistant"]
+            # Понятное сообщение вместо падения; служебных деталей нет.
+            assert replies and replies[-1]["text"]
+            assert "quota" not in replies[-1]["text"]
+            assert fake_ace.release_payloads == []

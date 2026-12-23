@@ -71,26 +71,27 @@ export const FeaturesSection = memo(function FeaturesSection() {
   return (
     <section className="ravix-about-info" id="aboutInfo" aria-label="О сервисе RAVIX">
       <div className="ravix-info-inner">
-        <div className="ravix-info-top">
-          <div className="ravix-info-left">
-            <div className="ravix-info-kicker">ВОЗМОЖНОСТИ RAVIX · СЕЙЧАС</div>
-            <h2>
-              Что RAVIX умеет <span>сегодня.</span>
-            </h2>
-          </div>
-          <div className="ravix-info-right">
-            <p className="ravix-info-lead">
-              Всё начинается с твоей идеи. Листай, чтобы посмотреть, что можно сделать в музыкальной
-              студии прямо сейчас.
-            </p>
-            <div className="ravix-feature-count">
-              <span>01</span>
-              <i />
-              <span>05</span>
-              <small>ВОЗМОЖНОСТЕЙ</small>
+        <div className="ravix-info-band">
+          <div className="ravix-info-top">
+            <div className="ravix-info-left">
+              <div className="ravix-info-kicker">ВОЗМОЖНОСТИ RAVIX · СЕЙЧАС</div>
+              <h2>
+                Что RAVIX умеет <span>сегодня.</span>
+              </h2>
+            </div>
+            <div className="ravix-info-right">
+              <p className="ravix-info-lead">
+                Всё начинается с твоей идеи. Листай, чтобы посмотреть, что можно сделать в музыкальной
+                студии прямо сейчас.
+              </p>
+              <div className="ravix-feature-count">
+                <span>01</span>
+                <i />
+                <span>05</span>
+                <small>ВОЗМОЖНОСТЕЙ</small>
+              </div>
             </div>
           </div>
-        </div>
         <div className="ravix-feature-grid" aria-label="Возможности RAVIX" ref={gridRef}>
           {FEATURES.map((feature, i) => (
             <article className="ravix-feature" key={feature.num}>
@@ -106,6 +107,7 @@ export const FeaturesSection = memo(function FeaturesSection() {
         </div>
         <div className="ravix-feature-hint">
           <span>←</span> ПРОКРУТИ, ЧТОБЫ ОТКРЫТЬ ВСЕ ВОЗМОЖНОСТИ <span>→</span>
+        </div>
         </div>
         <div className="ravix-how">
           <div>

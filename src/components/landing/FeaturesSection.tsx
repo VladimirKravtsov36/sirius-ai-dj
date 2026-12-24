@@ -1,18 +1,29 @@
 /** Три направления сервиса — по пластинке на каждое. */
 const MODES = [
-  { mark: 'РЕМИКС', label: 'Создание ремиксов' },
-  { mark: 'КОВЕР', label: 'Каверы' },
-  { mark: 'ТЕКСТ', label: 'Изменение текста песни' },
+  {
+    label: 'Создание ремиксов',
+    text: 'Объединяй треки и жанры, меняй темп и звучание — микс соберётся по одному описанию.',
+  },
+  {
+    label: 'Создание каверов',
+    text: 'Знакомая песня зазвучит по-новому: другой вокал, темп и настроение.',
+  },
+  {
+    label: 'Изменение текста песни',
+    text: 'Перепиши слова под свою историю, сохранив мелодию и ритм.',
+  },
 ];
 
 /** Секция «О сервисе»: горизонтальная витрина возможностей + как пользоваться. */
 
 import { memo, useEffect, useRef } from 'react';
+import { useUI } from '../../context/UIContext';
 import { FEATURES } from './featureContent';
 import { FeatureVisual } from './FeatureVisuals';
 
 export const FeaturesSection = memo(function FeaturesSection() {
   const gridRef = useRef<HTMLDivElement>(null);
+  const { goView } = useUI();
 
   // Лента плашек листается колесом мыши: вертикальная прокрутка превращается
   // в горизонтальную с плавным догоняющим движением (rAF). На краях ленты
@@ -121,15 +132,19 @@ export const FeaturesSection = memo(function FeaturesSection() {
           <h2>Что можно уже сегодня</h2>
           <div className="ravix-modes-grid">
             {MODES.map((mode) => (
-              <figure className="ravix-mode" key={mode.mark}>
+              <figure className="ravix-mode" key={mode.label}>
                 <div className="ravix-mode-disc">
                   <span className="ravix-mode-shine" aria-hidden="true" />
-                  <span className="ravix-mode-label">{mode.mark}</span>
+                  <span className="ravix-mode-label" aria-hidden="true" />
                 </div>
-                <figcaption>{mode.label}</figcaption>
+                <figcaption>
+                  <span className="ravix-mode-name">{mode.label}</span>
+                  <span className="ravix-mode-text">{mode.text}</span>
+                </figcaption>
               </figure>
             ))}
           </div>
+          <button className="ravix-modes-cta" onClick={() => goView('studio')}>НАЧАТЬ</button>
         </div>
       </div>
     </section>

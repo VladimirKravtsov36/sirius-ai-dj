@@ -28,6 +28,7 @@ from .outputs import (
 )
 from .prompts import SYSTEM_PROMPT, user_prompt
 from .providers import default_lyrics, default_resolve_audio, default_search
+from .rewrite import rewrite_lyrics
 from .selection import select_track
 from .session import (
     AgentDeps,
@@ -226,6 +227,7 @@ async def _handle_choice(
     deps: AgentDeps,
     number: int,
     *,
+    rewrite_models: tuple[Model, ...],
     model: Model,
     model_timeout: float | None,
 ) -> TurnResult:
@@ -256,7 +258,7 @@ async def _handle_choice(
         deps.search_results[decision.reference_query.strip()] = pending.cached_reference
     return await _apply_decision(
         decision, context, deps,
-        model=model,
+        rewrite_models=rewrite_models, model=model,
         model_timeout=model_timeout,
         request=pending.request or pending.query,
     )
@@ -449,6 +451,7 @@ async def _apply_decision(
     context: ConversationContext,
     deps: AgentDeps,
     *,
+    rewrite_models: tuple[Model, ...],
     model: Model,
     model_timeout: float | None,
     request: str,
@@ -510,21 +513,16 @@ async def _apply_decision(
             # Резолвер уже подготовил локальную запись, в том числе после выбора по номеру.
             original = clean_lyrics(await deps.lyrics_fallback(source.audio_id))
         if original:
-            prompt = (
-                f"{request}\n\n"
-                f"Оригинальный текст песни:\n{original}\n\n"
-                "Замени слова этого текста по запросу пользователя, сохранив структуру "
-                "строк, рифму, слог и примерную длину строк. Верни action=ready, "
-                "operation=relyrics_by_text и поле lyrics с новым текстом целиком."
-            )
-            second = await _request_decision(model, prompt, deps, model_timeout,
-                                             use_music_tools=False)
-            if isinstance(second, AgentDecision) and (second.lyrics or "").strip():
-                decision = second
-                new_words = (decision.lyrics or "").strip()
+            # Полный текст обычно требует больше времени, чем выбор операции.
+            timeout = max(45.0, model_timeout) if model_timeout is not None else 45.0
+            new_words = await rewrite_lyrics(request, original, rewrite_models, timeout)
+            if not new_words:
+                return _error("Не удалось переписать слова. Повторите запрос чуть позже.",
+                              reason="lyrics_rewrite_failed")
+            decision = decision.model_copy(update={"lyrics": new_words})
         if not new_words:
-            return _ask("Пришлите новые слова песни сообщением — заменю их, "
-                        "не трогая музыку.")
+            return _error("Не удалось получить исходный текст песни. Попробуйте другую запись.",
+                          reason="lyrics_unavailable")
         duration_s = _duration_seconds(source)
         if duration_s is None:
             return _error("Не удалось определить длительность записи для правки.")
@@ -612,10 +610,12 @@ async def run_turn(
         _remember(context, message, result)
         return result
 
+    models = (model, fallback_model) if fallback_model is not None else (model,)
     number = choice_number(message) if context.pending_choices else None
     if number is not None:
         result = await _handle_choice(
             context, deps, number, model=model, model_timeout=model_timeout,
+            rewrite_models=models,
         )
         _remember(context, message, result)
         return result
@@ -639,7 +639,6 @@ async def run_turn(
         message, selected, context.history, source_query=source_query,
         previous_caption=previous_edit.caption if previous_edit and not new_source else None,
     )
-    models = (model, fallback_model) if fallback_model is not None else (model,)
     for index, candidate in enumerate(models):
         response = await _request_decision(candidate, prompt, deps, model_timeout,
                                            use_music_tools=source_query is None)
@@ -662,7 +661,7 @@ async def run_turn(
             else:
                 result = await _apply_decision(
                     response, context, deps,
-                    model=candidate,
+                    model=candidate, rewrite_models=models[index:],
                     model_timeout=model_timeout,
                     request=message,
                 )

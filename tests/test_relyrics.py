@@ -298,3 +298,72 @@ async def test_relyrics_original_before_rewrite(settings, fake_ace, monkeypatch,
         await wait_release_async(fake_ace)
         assert fake_ace.release_payloads[0]["lyrics"] == MODIFIED_TEXT
         assert (await wait_job_async(client, chat["active_job"]["job_id"]))["status"] == "done"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("choose", [False, True])
+@pytest.mark.parametrize("backup_ok", [False, True])
+async def test_rewrite_retry(choose, backup_ok, caplog):
+    """План без слов на втором вызове не должен превращаться в просьбу прислать текст."""
+    request = "Переделай слова Demo про вайбкодера, сохрани ритм"
+    plan = {"action": "ready", "operation": "relyrics_by_text", "source_query": "Demo"}
+    first, backup = [], []
+    primary = _model_with_prompts(first, [plan, plan])
+    fallback = _model_with_prompts(backup, [{"lyrics": MODIFIED_TEXT if backup_ok else ORIGINAL_TEXT}])
+    matches = [TrackMatch("demo:1", "Demo", None, ("Demo",), None, 100_000)]
+    if choose:
+        matches.append(TrackMatch("demo:2", "Demo Live", None, ("Demo",), None, 101_000))
+    ctx = ConversationContext()
+
+    async def turn(message):
+        return await run_turn(
+            message, ctx, model=primary, fallback_model=fallback,
+            search=lambda query: matches, lyrics=lambda track_id: ORIGINAL_TEXT,
+            resolve_audio=lambda track_id, **kwargs: AudioRef(audio_id="selected", duration_ms=100_000),
+        )
+
+    result = await turn(request)
+    if choose:
+        assert result.options
+        result = await turn("1")
+    assert "Пришлите новые слова" not in result.message, result.message
+    assert len(backup) == 1
+    assert request in backup[0] and ORIGINAL_TEXT in backup[0]
+    assert ORIGINAL_TEXT not in caplog.text and request not in caplog.text
+    if backup_ok:
+        assert result.kind == "ready" and result.plan.lyrics == MODIFIED_TEXT
+        assert result.plan.source_id == "selected"
+    else:
+        assert result.kind == "error" and result.reason == "lyrics_rewrite_failed"
+        assert result.plan is None
+
+
+@pytest.mark.anyio
+async def test_rewrite_timeout_after_cover(caplog):
+    """Продолжение чата со старой записью, без нового поиска и передачи текста в лог."""
+    from agent.outputs import TrackRef
+
+    ctx = ConversationContext(selected={"source": TrackRef(
+        role="source", query="Demo", title="Demo", track_id="demo:1",
+        audio_id="selected", duration_ms=100_000,
+    )})
+    request = "А теперь переделай текст про вайбкодера, сохрани ритм"
+    calls = []
+
+    async def primary(messages, info):
+        calls.append(info.output_tools[0].parameters_json_schema)
+        if len(calls) == 1:
+            return _decision({"action": "ready", "operation": "relyrics_by_text"})
+        raise TimeoutError(ORIGINAL_TEXT)
+
+    prompts = []
+    result = await run_turn(
+        request, ctx, model=FunctionModel(primary), lyrics=lambda _: ORIGINAL_TEXT,
+        fallback_model=_model_with_prompts(prompts, [{"lyrics": MODIFIED_TEXT}]),
+        search=lambda _: pytest.fail("Повторный поиск"),
+    )
+    assert result.kind == "ready" and result.plan.lyrics == MODIFIED_TEXT
+    assert result.plan.source_id == "selected"
+    assert calls[1]["required"] == ["lyrics"]
+    assert request in prompts[0] and ORIGINAL_TEXT in prompts[0]
+    assert "reason=timeout" in caplog.text and ORIGINAL_TEXT not in caplog.text

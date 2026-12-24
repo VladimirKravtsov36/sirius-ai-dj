@@ -446,10 +446,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.mount("/", StaticFiles(directory=dist, html=True), name="spa")
 
     @app.get("/", response_class=HTMLResponse)
-    async def index() -> HTMLResponse:
+    async def index() -> Response:
         built = dist / "index.html"
         if built.is_file():
-            return FileResponse(built)
+            # index.html всегда перепроверяется: ассеты с хэшами в имени можно
+            # кэшировать, а вот сама страница — нет (иначе браузер сидит на
+            # старом бандле до жёсткого обновления).
+            return FileResponse(built, headers={"Cache-Control": "no-cache"})
         return HTMLResponse("<!doctype html><title>AI DJ RAVIX</title>"
                             "<h1>AI DJ RAVIX</h1><p>UI не собран: npm run build.</p>")
 

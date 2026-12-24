@@ -58,29 +58,19 @@ const REPLY_STEP_DELAY = 1900;
 const POLL_INTERVAL_MS = 1500;
 const POLL_MAX_MS = 15 * 60 * 1000; // ACE-Step держит задачу до 10 минут + запас
 
-/** Вход на сервере: живая сессия → сохранённый пароль → запрос у пользователя. */
+/** Вход на сервере: живая сессия → запрос пароля у пользователя. */
 async function ensureAuth(): Promise<boolean> {
   if (await ravix.authenticated()) return true;
-  const stored = ravix.storedPassword();
-  if (stored) {
-    try {
-      await ravix.login(stored);
-      return true;
-    } catch {
-      /* сохранённый пароль не подошёл — спрашиваем заново */
-    }
-  }
   const entered = window.prompt('Введите пароль сервера RAVIX:');
   if (!entered) return false;
   try {
     await ravix.login(entered);
   } catch (error) {
-    if (error instanceof ravix.RavixApiError && error.status === 401) {
+    if (error instanceof ravix.RavixUnauthorized) {
       throw new Error('Неверный пароль сервера — отправьте сообщение ещё раз и введите правильный.');
     }
     throw error;
   }
-  ravix.storePassword(entered);
   return true;
 }
 

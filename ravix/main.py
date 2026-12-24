@@ -8,8 +8,6 @@ ACESTEP_URL (127.0.0.1:18002), ACESTEP_API_KEY (необязателен: наш
 
 from __future__ import annotations
 
-import base64
-import hmac
 import logging
 import os
 import re
@@ -29,7 +27,7 @@ from .acestep_client import AceStepClient
 from .agent import Agent, AgentReply, StubAgent
 from .agent.llm import build_llm_agent
 from .jobs import JobManager, POLL_INTERVAL_S
-from .sessions import COOKIE_MAX_AGE_S, COOKIE_NAME, Sessions, sid_for_password
+from .sessions import COOKIE_MAX_AGE_S, COOKIE_NAME, Sessions
 from .storage.files import Storage, new_id
 
 LOGGER = logging.getLogger(__name__)
@@ -150,28 +148,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="AI DJ RAVIX", version="0.1.0", lifespan=lifespan)
 
     # --- вход и сессии ----------------------------------------------------
-    def _header_password(request: Request) -> str:
-        """Пароль из заголовка: base64 (клиент) или сырой текст (curl)."""
-        value = request.headers.get("X-Ravix-Password") or ""
-        if not value and (auth := request.headers.get("Authorization", "")).startswith("Bearer "):
-            value = auth[len("Bearer "):]
-        if not value:
-            return ""
-        try:
-            return base64.b64decode(value, validate=True).decode("utf-8")
-        except Exception:  # noqa: BLE001 - не base64 — считаем сырым паролем
-            return value
+    def require_sid(request: Request, allow_query: bool = False) -> str:
+        """Сессия из cookie или токена X-Ravix-Session (Bearer тоже принимается).
 
-    def require_sid(request: Request) -> str:
-        """Cookie сессии; без него — пароль заголовком (браузеры без cookie:
-        iframe-предпросмотр, строгая приватность), стабильный sid по паролю."""
+        Пароль в заголовке не принимается: каждый /login выдаёт свой sid-токен,
+        поэтому общий sid по паролю больше не смешивает чаты разных браузеров.
+        Для /audio токен можно передать в ?session= — <audio> и ссылка
+        скачивания заголовки не отправляют.
+        """
         sid = request.cookies.get(COOKIE_NAME)
         if sessions.valid(sid):
             return sid
-        header = _header_password(request)
-        if header and hmac.compare_digest(header.encode("utf-8"),
-                                          settings.password.encode("utf-8")):
-            return sid_for_password(header)
+        token = request.headers.get("X-Ravix-Session") or ""
+        if not token and (auth := request.headers.get("Authorization", "")).startswith("Bearer "):
+            token = auth[len("Bearer "):]
+        if sessions.valid(token):
+            return token
+        if allow_query:
+            query_token = request.query_params.get("session") or ""
+            if sessions.valid(query_token):
+                return query_token
         raise HTTPException(401, "Требуется вход")
 
     def _own_chat(sid: str, chat_id: str) -> dict[str, Any]:
@@ -196,7 +192,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sid = sessions.login(str(body.get("password", "")))
         if sid is None:
             raise HTTPException(401, "Неверный пароль")
-        response = JSONResponse({"ok": True})
+        response = JSONResponse({"ok": True, "session": sid})
         response.set_cookie(COOKIE_NAME, sid, max_age=COOKIE_MAX_AGE_S,
                             httponly=True, samesite="lax", path="/")
         return response
@@ -402,7 +398,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # --- аудио ------------------------------------------------------------
     @app.get("/audio/{audio_id}")
     async def audio(audio_id: str, request: Request, download: int = 0) -> Response:
-        sid = require_sid(request)
+        sid = require_sid(request, allow_query=True)
         _check_id(audio_id)
         path = _audio_path(audio_id, sid)
         if path is None:

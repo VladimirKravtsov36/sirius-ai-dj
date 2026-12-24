@@ -24,6 +24,7 @@ import {
 import { chatStore } from '../services/chatStore';
 import { MIX_DURATION } from '../services/dj';
 import { downloadMix } from '../services/download';
+import { mediaUrl } from '../services/ravix';
 import type { Mix } from '../types';
 import { useUI } from './UIContext';
 
@@ -136,7 +137,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (!audioRef.current) {
-      const el = new Audio(audioUrl);
+      const el = new Audio(mediaUrl(audioUrl));
       el.preload = 'auto';
       el.volume = volume / 100;
       el.addEventListener('timeupdate', () => setPlayhead(el.currentTime));

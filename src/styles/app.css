@@ -705,3 +705,57 @@ body.page-studio {
 .transition-card footer button { font-size: 13px; font-weight: 600; flex: 1 1 auto; }
 .transition-card .transition-submit { background: var(--orange); color: #261318; }
 .transition-card .transition-submit:hover:not(:disabled) { background: #ffb978; }
+
+/* Слова раскрываются под управлением выбранной версии. */
+.chat-track { flex-wrap: wrap; }
+.chat-track button.track-lyrics {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 9px;
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+  background: rgba(167, 130, 255, .13);
+}
+.chat-track button.track-lyrics[aria-expanded=true] { background: rgba(167, 130, 255, .25); }
+.track-lyrics[aria-expanded=true] svg { transform: rotate(180deg); }
+.track-words {
+  order: 1;
+  flex: 0 0 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  max-height: min(38dvh, 360px);
+  overflow-y: auto;
+  border-top: 1px solid rgba(167, 130, 255, .25);
+  padding: 12px 6px 2px 2px;
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  scrollbar-width: thin;
+}
+.messages .msg.bot .bubble:has(.chat-track) { container-type: inline-size; }
+@container (max-width: 335px) {
+  .chat-track .chat-track-main { flex-basis: 100%; }
+  .chat-track .track-lyrics { margin-right: auto; }
+}
+
+/* На узком экране плеер прокручивается со своей колонкой и не закрывает слова. */
+@media (max-width: 1180px) {
+  body.page-studio #workspace .content-grid > .side-panel.player-mode {
+    display: flex;
+    align-self: stretch !important;
+    justify-content: center;
+    overflow: clip;
+  }
+  .side-panel.player-mode .result-card.show {
+    position: relative !important;
+    top: auto !important;
+    transform: none !important;
+    width: 100% !important;
+  }
+}

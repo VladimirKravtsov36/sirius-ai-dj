@@ -168,6 +168,18 @@ export async function retryTurn(chatId: string, jobId: string): Promise<RavixCha
   });
 }
 
+/** В старых чатах у карточек сохранён URL версии, без отдельного ID. */
+export function versionId(url?: string | null): string | null {
+  const prefix = apiUrl + '/audio/';
+  if (!url?.startsWith(prefix)) return null;
+  const id = url.slice(prefix.length);
+  return /^(?!upload-|mix-)[a-zA-Z0-9_-]+$/.test(id) ? id : null;
+}
+
+export function versionLyrics(id: string, signal: AbortSignal): Promise<{ lyrics: string }> {
+  return request('/audio/' + encodeURIComponent(id) + '/lyrics', { signal });
+}
+
 /** Потоковое аудио версии; download — сохранить файл (?download=1). */
 export function audioUrl(audioId: string, download = false): string {
   return `${apiUrl}/audio/${encodeURIComponent(audioId)}${download ? '?download=1' : ''}`;

@@ -627,6 +627,19 @@ def create_app(
                 event["status"] = "running"
 
     # --- аудио ------------------------------------------------------------
+    @app.get("/audio/{audio_id}/lyrics")
+    def version_lyrics(audio_id: str, request: Request) -> JSONResponse:
+        sid = require_sid(request)
+        _check_id(audio_id)
+        recipe = storage.get_generation(audio_id)
+        if not recipe or recipe.get("sid") != sid or recipe.get("status") != "done":
+            raise HTTPException(404, "Текст версии недоступен")
+        # Для старых заданий без release используем сохранённые слова этой же версии.
+        lyrics = (recipe.get("release") or {}).get("lyrics", recipe.get("lyrics"))
+        if not isinstance(lyrics, str) or not lyrics.strip():
+            raise HTTPException(404, "Текст версии недоступен")
+        return JSONResponse({"lyrics": lyrics}, headers={"Cache-Control": "private, no-store"})
+
     @app.get("/audio/{audio_id}")
     async def audio(audio_id: str, request: Request, download: int = 0) -> Response:
         sid = require_sid(request, allow_query=True)

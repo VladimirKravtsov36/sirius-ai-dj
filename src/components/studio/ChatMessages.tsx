@@ -4,7 +4,7 @@
  * перерисовывается только новое сообщение.
  */
 
-import { memo, useEffect, useRef } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
 import { useSyncExternalStore } from 'react';
 import { useChatFlow } from '../../context/ChatFlowContext';
 import { usePlayerCore } from '../../context/PlayerContext';
@@ -17,6 +17,7 @@ import {
   resolveAudioSrc,
 } from '../../services/audioPlayer';
 import type { AudioAttachment, ChatMessage, DJStage, Song, MixAction, MixDraft, MixTrack } from '../../types';
+import { versionId, versionLyrics } from '../../services/ravix';
 import { formatDuration } from '../../utils/format';
 
 const GREETING = 'Привет! Добро пожаловать в RAVIX. 🎧 Скажите, какое звучание ищете, — и сделаем что-нибудь классное.';
@@ -105,6 +106,7 @@ const MixChip = memo(function MixChip({ mixId }: { mixId: string }) {
   const mix = chatStore.getMix(mixId);
   if (!mix) return null;
   const isPlaying = playing && currentMix?.id === mix.id;
+  const audioId = versionId(mix.audioUrl);
   const version = chatStore.listMixes().filter(m => m.chatId === mix.chatId && m.audioUrl)
     .findIndex(m => m.id === mix.id) + 1;
   return (
@@ -117,6 +119,7 @@ const MixChip = memo(function MixChip({ mixId }: { mixId: string }) {
           <small>{version > 0 && 'Версия ' + version + ' · '}{formatDuration(mix.durationSec) || mix.source}</small>
         </span>
       </button>
+      {audioId && <VersionLyrics key={audioId} audioId={audioId} version={version} />}
       {mix.audioUrl && mix.chatId && <button type="button" className="track-transition"
         aria-label="Свести с другим треком" title="Свести с другим треком"
         onClick={() => startMix(mix.chatId!, mix.id)}>⇄</button>}
@@ -131,6 +134,45 @@ const MixChip = memo(function MixChip({ mixId }: { mixId: string }) {
     </div>
   );
 });
+
+function VersionLyrics({ audioId, version }: { audioId: string; version: number }) {
+  const id = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    versionLyrics(audioId, controller.signal).then(
+      result => { if (!controller.signal.aborted) setText(result.lyrics); },
+      reason => { if (!controller.signal.aborted) setError(reason.message || 'Не удалось загрузить текст'); },
+    );
+    return () => controller.abort();
+  }, [open, audioId]);
+
+  useEffect(() => {
+    if (open && (text || error)) panel.current?.scrollIntoView({ block: 'nearest' });
+  }, [open, text, error]);
+
+  return (
+    <>
+      <button type="button" className="track-lyrics" aria-expanded={open} aria-controls={id}
+        aria-label={`Текст версии ${version}`}
+        onClick={() => { setText(''); setError(''); setOpen(!open); }}>
+        Текст
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      </button>
+      {open && <div ref={panel} id={id} className="track-words" role="region"
+        aria-label={`Слова версии ${version}`} tabIndex={0}>
+        {text || <span role="status">{error || 'Загружаю текст…'}</span>}
+      </div>}
+    </>
+  );
+}
 
 /** Список рекомендованных песен. После выбора удаляется из сообщения навсегда. */
 const SongList = memo(function SongList({ songs }: { songs: Song[] }) {

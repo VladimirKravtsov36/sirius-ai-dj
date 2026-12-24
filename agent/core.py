@@ -217,6 +217,10 @@ async def _handle_choice(
     context: ConversationContext,
     deps: AgentDeps,
     number: int,
+    *,
+    model: Model | None = None,
+    model_timeout: float | None = None,
+    message: str = "",
 ) -> TurnResult:
     if not context.pending_choices:
         return _ask("Нет списка вариантов для выбора.")
@@ -241,13 +245,17 @@ async def _handle_choice(
     context.pending_choices.pop(0)
     deps.search_results[pending.query] = [track_option]
     decision = AgentDecision.model_validate(pending.draft)
-    return await _apply_decision(decision, context, deps)
+    return await _apply_decision(decision, context, deps,
+                                 model=model, model_timeout=model_timeout,
+                                 message=message or pending.message)
 
 
 async def _prepare_tracks(
     decision: AgentDecision,
     context: ConversationContext,
     deps: AgentDeps,
+    *,
+    message: str = "",
 ) -> TurnResult | None:
     roles: list[str] = ["source"]
     if decision.operation.needs_second_track:
@@ -280,6 +288,8 @@ async def _prepare_tracks(
         if not options and not cover_reference:
             return _ask(f"По запросу «{query}» ничего не найдено. Уточните название или исполнителя.")
         # Сохраняем кандидатов до выбора исходника, в том числе между ходами.
+        # Исходная просьба едет вместе с черновиком: после выбора по номеру
+        # модель получает её и текст выбранного релиза (ревью P1).
         if len(options) > 1 or cover_reference:
             context.pending_choices.append(
                 PendingChoice(
@@ -287,6 +297,7 @@ async def _prepare_tracks(
                     query=query,
                     options=[ChoiceOption.model_validate(option.model_dump()) for option in options],
                     draft=decision.model_dump(mode="json"),
+                    message=message,
                 )
             )
             continue
@@ -408,6 +419,10 @@ async def _apply_decision(
     decision: AgentDecision,
     context: ConversationContext,
     deps: AgentDeps,
+    *,
+    model: Model | None = None,
+    model_timeout: float | None = None,
+    message: str = "",
 ) -> TurnResult:
     if decision.action == "ask":
         options = [ChoiceOption(number=number, label=label) for number, label in enumerate(decision.ask_options, start=1)]
@@ -419,7 +434,7 @@ async def _apply_decision(
     if decision.operation.needs_caption and not caption:
         return _ask("Уточните, что именно сделать и в каком стиле (caption на английском).")
 
-    problem = await _prepare_tracks(decision, context, deps)
+    problem = await _prepare_tracks(decision, context, deps, message=message)
     if problem is not None:
         return problem
 
@@ -455,20 +470,37 @@ async def _apply_decision(
         return TurnResult(kind="ready", message=f"План готов: {_plan_text(plan)}", plan=plan)
 
     if decision.operation is Operation.RELYRICS_BY_TEXT:
-        # Замена только слов: берём новый текст из решения агента (слова из
-        # реплики пользователя или придуманные по промпту), каталог не читаем.
-        if not (decision.lyrics or "").strip():
+        # Замена только слов: новый текст из решения агента. Если слов нет —
+        # берём оригинальный текст из Я.Музыки и даём модели второй ход:
+        # она меняет слова по запросу пользователя, сохраняя структуру
+        # строк, рифму, слог и длину (ревью: придумывать надо от оригинала).
+        original = _lyrics_for(source, deps)
+        new_words = (decision.lyrics or "").strip()
+        if not new_words and original and model is not None:
+            prompt = (
+                f"{message}\n\n"
+                f"Оригинальный текст песни (найден в Яндекс Музыке):\n{original}\n\n"
+                "Замени слова этого текста по запросу пользователя, сохранив структуру "
+                "строк, рифму, слог и примерную длину строк. Верни action=ready, "
+                "operation=relyrics_by_text и поле lyrics с новым текстом целиком."
+            )
+            second = await _request_decision(model, prompt, deps, model_timeout,
+                                             use_music_tools=False)
+            if isinstance(second, AgentDecision) and (second.lyrics or "").strip():
+                decision = second
+                new_words = (decision.lyrics or "").strip()
+        if not new_words:
             return _ask("Пришлите новые слова песни сообщением — заменю их, "
                         "не трогая музыку.")
         duration_s = _duration_seconds(source)
         if duration_s is None:
             return _error("Не удалось определить длительность записи для правки.")
-        language = normalize_language(decision.vocal_language, decision.lyrics)
+        language = normalize_language(decision.vocal_language, new_words)
         try:
             plan = EditPlan(
                 operation=decision.operation,
                 source_id=source.audio_id,
-                lyrics=decision.lyrics,
+                lyrics=new_words,
                 vocal_language=language,
                 duration_s=duration_s,
             )
@@ -547,7 +579,9 @@ async def run_turn(
 
     number = choice_number(message) if context.pending_choices and is_choice_message(message) else None
     if number is not None:
-        result = await _handle_choice(context, deps, number)
+        result = await _handle_choice(context, deps, number, model=model,
+                                      model_timeout=model_timeout,
+                                      message=context.pending_choices[0].message)
         _remember(context, message, result)
         return result
 
@@ -591,7 +625,10 @@ async def run_turn(
             elif incomplete and fallback_model is not None:
                 response = _error("Модель вернула неполный план.", reason="model_response_error")
             else:
-                result = await _apply_decision(response, context, deps)
+                result = await _apply_decision(response, context, deps,
+                                               model=candidate,
+                                               model_timeout=model_timeout,
+                                               message=message)
                 break
         result = response
         if result.reason == "track_search_error" or index + 1 == len(models):

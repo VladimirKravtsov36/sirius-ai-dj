@@ -189,6 +189,7 @@ class PendingChoice(BaseModel):
     query: str
     options: list[ChoiceOption]
     draft: dict[str, Any]
+    message: str = ""  # исходная просьба пользователя: нужна второму ходу модели
 
 
 class PendingPlan(BaseModel):

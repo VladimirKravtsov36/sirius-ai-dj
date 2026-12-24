@@ -127,6 +127,15 @@ def _load_dotenv() -> None:
         os.environ.setdefault(key.strip(), value.strip())
 
 
+class OriginalLyricsError(Exception):
+    """Связывает сбой распознавания с записью до появления плана генерации."""
+
+    def __init__(self, track_id: str, error: LyricsUnavailable) -> None:
+        super().__init__(str(error))
+        self.track_id = track_id
+        self.error = error
+
+
 def build_lyrics_service(settings: Settings, storage: Storage) -> LyricsService:
     """Собрать автоматический сервис текста: Whisper large-v3 + LLM-коррекция."""
     transcriber = None
@@ -155,8 +164,6 @@ def create_app(
 
     storage = Storage(settings.data_root)
     sessions = Sessions(settings.password, Path(settings.data_root) / "sessions")
-    # LLM-агент при наличии ключей моделей, иначе детерминированная заглушка.
-    agent: Agent = build_llm_agent(settings, storage) or StubAgent()
     ace = AceStepClient(settings.ace_url, settings.ace_key)
     lyrics_service = lyrics_service or build_lyrics_service(settings, storage)
     launch_lock = asyncio.Lock()
@@ -206,6 +213,22 @@ def create_app(
 
     jobs = JobManager(storage, ace, on_finish, tmp_root=settings.tmp_root,
                       poll_interval=settings.poll_interval)
+
+    async def recognize_original(track_id: str) -> str:
+        # Распознавание делит GPU с генерацией. На время переписывания слов
+        # моделью блокировку освобождаем, при запуске _launch проверит её снова.
+        async with launch_lock:
+            if jobs.busy():
+                raise HTTPException(409, "Сервер занят — генерация выполняется, повторите позже")
+            track = storage.get_track(track_id)
+            if track is None:
+                raise HTTPException(422, f"Запись {track_id} недоступна")
+            try:
+                return await lyrics_service.ensure_lyrics(track)
+            except LyricsUnavailable as exc:
+                raise OriginalLyricsError(track_id, exc) from exc
+
+    agent: Agent = build_llm_agent(settings, storage, recognize_original) or StubAgent()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -476,6 +499,16 @@ def create_app(
             raise HTTPException(422, f"Аудио версии {number} недоступно")
         return audio_id
 
+    def _lyrics_failed(sid: str, chat: dict[str, Any], track_id: str,
+                       error: LyricsUnavailable) -> dict[str, Any]:
+        LOGGER.warning("Текст для %s не получен: %s", track_id, error)
+        _append(chat, {"type": "cover", "status": "lyrics_failed",
+                       "reason": error.reason, "text": str(error),
+                       "src_track_id": track_id, "original_audio_id": track_id,
+                       **_song_info(track_id)})
+        storage.save_chat(sid, chat["id"], chat)
+        return _view(chat)
+
     async def _turn(sid: str, chat: dict[str, Any], message: str,
                     player_version: Any = None) -> dict[str, Any]:
         edit_audio_id = (_version_audio_id(chat, player_version)
@@ -488,7 +521,11 @@ def create_app(
         # Старые чаты могли сохранить pending_request от needs_input: теперь
         # текст получается автоматически, ожидание ввода пользователя убираем.
         chat.pop("pending_request", None)
-        reply: AgentReply = await agent.run_turn(message, chat)
+        try:
+            reply: AgentReply = await agent.run_turn(message, chat)
+        except OriginalLyricsError as exc:
+            _append(chat, {"type": "user", "text": message})
+            return _lyrics_failed(sid, chat, exc.track_id, exc.error)
         _append(chat, {"type": "user", "text": message})
         if reply.kind != "cover_plan" or reply.plan is None:
             event = {"type": "assistant", "text": reply.text or ""}
@@ -549,8 +586,7 @@ def create_app(
         src, ref = _resolve_tracks(chat, plan)
         song = _song_info(src.track_id)
         if plan.get("operation") == "relyrics_by_text":
-            # Новые слова песни заданы пользователем намеренно — это не
-            # получение исходного текста, Whisper здесь не участвует.
+            # Агент уже подготовил новые слова. Оригинал в генерацию не подставляем.
             lyrics = (plan.get("lyrics") or "").strip() or None
             if lyrics is None:
                 raise HTTPException(422, "Для relyrics_by_text нужен новый текст песни")
@@ -558,14 +594,7 @@ def create_app(
             try:
                 lyrics = await lyrics_service.ensure_lyrics(src)
             except LyricsUnavailable as exc:
-                LOGGER.warning("Текст для %s не получен: %s", src.track_id, exc)
-                # Никаких вопросов пользователю: только технический статус.
-                _append(chat, {"type": "cover", "status": "lyrics_failed",
-                               "reason": exc.reason, "text": str(exc),
-                               "src_track_id": plan["src_track_id"],
-                               "original_audio_id": plan["src_track_id"], **song})
-                storage.save_chat(sid, chat["id"], chat)
-                return _view(chat)
+                return _lyrics_failed(sid, chat, src.track_id, exc)
         if jobs.busy():
             raise HTTPException(409, "Сервер занят — генерация выполняется, повторите позже")
         # Правка выбранной версии (ревью P1): исходник — WAV этой версии,

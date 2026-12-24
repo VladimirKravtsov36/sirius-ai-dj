@@ -57,6 +57,15 @@ class LyricsService:
 
     async def ensure_lyrics(self, track: TrackFiles) -> str:
         """Вернуть текст: Яндекс → кэш ASR → Whisper + LLM. Без вопросов пользователю."""
+        try:
+            return await self._ensure_lyrics(track)
+        except (OSError, UnicodeError) as exc:
+            LOGGER.exception("Ошибка хранилища текста %s", track.track_id)
+            raise LyricsUnavailable(
+                "Не удалось прочитать или сохранить текст песни.", reason="lyrics_storage_failed"
+            ) from exc
+
+    async def _ensure_lyrics(self, track: TrackFiles) -> str:
         existing = self._storage.get_lyrics(track.track_id)
         if existing:
             return existing

@@ -171,7 +171,7 @@
   .pl-center{width:100%;max-width:680px;padding-top:7vh}
   .pl-title{font-size:clamp(43px,8vw,72px);max-width:620px}
   .pl-sub{max-width:420px}
-  .ravix-vinyl-scene{width:min(54vw,420px);right:2vw;top:auto;bottom:-6vw;transform:none;opacity:.72}
+  .ravix-vinyl-scene{width:min(54vw,420px);right:2vw;top:auto;bottom:4vw;transform:none;opacity:.72}
   .ravix-vinyl-caption{display:none}
   .pl-scroll{left:7vw}
 }
@@ -181,7 +181,7 @@
   .pl-title{font-size:clamp(40px,11vw,60px);margin:20px 0}
   .pl-sub{font-size:14px;max-width:330px;margin-bottom:26px}
   .pl-cta{padding:16px 23px}
-  .ravix-vinyl-scene{width:76vw;right:-12vw;bottom:-8vw;opacity:.52}
+  .ravix-vinyl-scene{width:76vw;right:-12vw;bottom:10vw;opacity:.52}
   .ravix-vinyl{width:82%}
   .ravix-vinyl-label{border-width:3px}
 

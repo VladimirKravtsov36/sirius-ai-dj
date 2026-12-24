@@ -28,7 +28,7 @@ from typing import Any
 from pydantic_ai.models import Model
 
 from agent import ConversationContext, Operation, run_turn
-from agent.outputs import TurnResult
+from agent.outputs import AskKind, TurnResult
 from agent.runtime import DEFAULT_TIMEOUT, load_models
 from agent.session import LyricsFn, ResolverFn, SearchFn
 
@@ -165,6 +165,9 @@ def _cover_plan_reply(plan, reference_id: str | None) -> AgentReply:
     )
 
 
+TRACK_CHOICE_HINT = "Введите номер подходящей песни. Если её нет — введите новый запрос."
+
+
 def _text_reply(result: TurnResult) -> AgentReply:
     """ask/confirm/error/готовый не-cover план → текст, варианты — списком."""
     if result.kind == "ready" and result.plan is not None \
@@ -173,5 +176,8 @@ def _text_reply(result: TurnResult) -> AgentReply:
     text = result.message or ""
     if result.kind == "ask" and result.options:
         lines = [f"{option.number}. {option.label}" for option in result.options]
-        text = "\n".join([text, *lines])
+        parts = [text, *lines]
+        if result.ask_kind is AskKind.TRACK_CHOICE:
+            parts.append(TRACK_CHOICE_HINT)
+        text = "\n".join(parts)
     return AgentReply(kind="reply", text=text)

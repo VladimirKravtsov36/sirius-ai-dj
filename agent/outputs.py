@@ -189,6 +189,8 @@ class PendingChoice(BaseModel):
     query: str
     options: list[ChoiceOption]
     draft: dict[str, Any]
+    request: str | None = None
+    selection_failed: bool = False
 
 
 class PendingPlan(BaseModel):

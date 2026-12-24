@@ -126,7 +126,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result.reason, reason)
                 self.assertNotIn(private_detail, result.message)
 
-    async def test_ready_decision_without_tool_call_still_searches_and_waits_for_choice(self):
+    async def test_ready_decision_without_tool_call_auto_selects_second_release(self):
         catalog = FakeCatalog({
             "Кино — Группа крови": [
                 track("42:1", "Группа крови", ("Кино",), "Релиз 1"),
@@ -134,28 +134,26 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
             ],
         })
         resolver = FakeResolver({"42:2": "src2"})
-        scripted = ScriptedModel([{"output": {
-            "action": "ready", "operation": "restyle_by_text",
-            "source_query": "Кино — Группа крови", "caption": "Jazz arrangement",
-        }}])
+        scripted = ScriptedModel([
+            {"output": {
+                "action": "ready", "operation": "restyle_by_text",
+                "source_query": "Кино — Группа крови", "caption": "Jazz arrangement",
+            }},
+            {"output": {"number": 2}},  # селектор выбирает вторую запись автоматически
+        ])
         model = FunctionModel(scripted)
 
         asked = await run_turn("Сделай Группу крови джазовой", self.context,
                                model=model, search=catalog, resolve_audio=resolver,
                                lyrics=lambda track_id: "Текст песни")
-        self.assertEqual(asked.ask_kind, AskKind.TRACK_CHOICE)
-        self.assertEqual([option.track_id for option in asked.options], ["42:1", "42:2"])
-        self.assertEqual(resolver.calls, [])
-
-        ready = await run_turn("2", self.context, model=model, search=catalog, resolve_audio=resolver,
-                               lyrics=lambda track_id: "Текст песни")
-        self.assertEqual(ready.kind, "ready")
-        self.assertEqual(ready.plan.source_id, "src2")
-        self.assertEqual(ready.plan.lyrics, "Текст песни")
-        self.assertEqual(ready.plan.vocal_language, "ru")
-        self.assertEqual(ready.plan.duration_s, 200)
+        # Селектор выбрал подходящую запись сам — список пользователю не показываем.
+        self.assertEqual(asked.kind, "ready")
+        self.assertEqual(asked.plan.source_id, "src2")
+        self.assertEqual(asked.plan.lyrics, "Текст песни")
+        self.assertEqual(asked.plan.vocal_language, "ru")
+        self.assertEqual(asked.plan.duration_s, 200)
         self.assertEqual(catalog.calls, ["Кино — Группа крови"])
-        self.assertEqual(scripted.calls, 1)
+        self.assertEqual(scripted.calls, 2)
 
     async def test_mix_waits_for_both_releases_and_keeps_playback_order(self):
         catalog = FakeCatalog({
@@ -172,7 +170,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         scripted = ScriptedModel([{"output": {
             "action": "ready", "operation": "mix_tracks",
             "source_query": "МакSим Знаешь ли ты", "reference_query": "Gazan 67",
-        }}])
+        }}, {"output": {"number": None}}, {"output": {"number": None}}])
         messages = ["Сведи Знаешь ли ты МакSим с 67 Газана", "2", "1"]
         kinds = []
         for message in messages:
@@ -188,7 +186,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.plan.source_id, "first-audio")
         self.assertEqual(result.plan.reference_id, "second-audio")
         self.assertIsNone(result.plan.caption)
-        self.assertEqual(scripted.calls, 1)
+        self.assertEqual(scripted.calls, 3)
 
     async def test_1_ambiguous_source_waits_for_exact_second_track_id(self):
         catalog = FakeCatalog({
@@ -211,6 +209,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
                 "reference_query": "Du hast",
                 "caption": "Aggressive industrial guitar riff and driving drums",
             }},
+            {"output": {"number": None}},
         ])
 
         lyrics = lambda track_id: "Текст песни"
@@ -242,7 +241,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.context.selected["source"].track_id, "42:2")
         self.assertEqual(catalog.calls, ["Группа крови", "Du hast"])
         self.assertEqual({call[0] for call in resolver.calls}, {"42:2", "77:1"})
-        self.assertEqual(model.calls, 2)
+        self.assertEqual(model.calls, 3)
 
     async def test_2_reversed_wording_keeps_roles_and_does_not_search_selected_tracks(self):
         self.context.selected = {
@@ -398,6 +397,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
                 "source_query": "Группа крови",
                 "caption": "Warm vintage keys",
             }},
+            {"output": {"number": None}},
         ])
 
         asked = await run_turn(
@@ -426,7 +426,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         again = _option_from_ref(self.context.selected["source"], 1)
         self.assertIn("Кино — Группа крови (Live) | Релиз 1", again.label)
         self.assertEqual(again.label.count("(Live)"), 1)
-        self.assertEqual(model.calls, 2)
+        self.assertEqual(model.calls, 3)
 
     async def test_7_only_source_requires_a_choice(self):
         catalog = FakeCatalog({
@@ -454,6 +454,8 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
                 "reference_query": "Du hast",
                 "caption": "Aggressive industrial guitar tone",
             }},
+            {"output": {"number": None}},
+            {"output": {"number": 1}},
         ])
 
         first = await run_turn(
@@ -476,7 +478,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.context.selected["source"].track_id, "42:2")
         self.assertEqual(self.context.selected["reference"].track_id, "77:1")
         self.assertEqual(catalog.calls, ["Группа крови", "Du hast"])
-        self.assertEqual(model.calls, 2)
+        self.assertEqual(model.calls, 4)
 
     async def test_style_reference_skips_source_and_unavailable_recordings(self):
         query = "Dave Brubeck Take Five"
@@ -490,7 +492,7 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         decision = {"action": "ready", "operation": "restyle_by_reference",
                     "source_query": "Группа крови", "reference_query": query,
                     "caption": "Cool jazz with brushed drums"}
-        model = FunctionModel(ScriptedModel([{"output": decision}]))
+        model = FunctionModel(ScriptedModel([{"output": decision}, {"output": {"number": 2}}]))
         result = await run_turn(
             "Сделай Группу крови в стиле джаз", self.context, model=model,
             search=catalog, resolve_audio=resolver, lyrics=lambda _: "Текст песни",
@@ -500,6 +502,26 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.plan.caption, decision["caption"])
         self.assertEqual(catalog.calls, ["Группа крови", query])
         self.assertEqual([call[0] for call in resolver.calls], ["1:1", "2:1", "2:2"])
+        self.assertFalse(self.context.pending_choices)
+
+    async def test_hidden_reference_uses_selected_release_before_catalog_order(self):
+        catalog = FakeCatalog({
+            "Source": [track("1:1", "Source", ("A",), "Album")],
+            "Example": [track("2:1", "Example", ("B",), "Live"),
+                        track("2:2", "Example", ("B",), "Studio")],
+        })
+        resolver = FakeResolver({"1:1": "src", "2:1": "live", "2:2": "studio"})
+        scripted = ScriptedModel([
+            {"output": {"action": "ready", "operation": "restyle_by_reference",
+                        "source_query": "Source", "reference_query": "Example", "caption": "Jazz"}},
+            {"output": {"number": 2}},
+        ])
+        result = await run_turn("Сделай Source в стиле Example", self.context,
+                                model=FunctionModel(scripted), search=catalog, resolve_audio=resolver,
+                                lyrics=lambda _: "Текст песни")
+        self.assertEqual(result.plan.reference_id, "studio")
+        self.assertEqual([call[0] for call in resolver.calls], ["1:1", "2:2"])
+        self.assertFalse(result.options)
         self.assertFalse(self.context.pending_choices)
 
     async def test_empty_reference_search_keeps_query_private(self):

@@ -28,6 +28,7 @@ from .outputs import (
 )
 from .prompts import SYSTEM_PROMPT, user_prompt
 from .providers import default_lyrics, default_resolve_audio, default_search
+from .selection import select_track
 from .session import (
     AgentDeps,
     ConversationContext,
@@ -217,13 +218,16 @@ async def _handle_choice(
     context: ConversationContext,
     deps: AgentDeps,
     number: int,
+    *,
+    model: Model,
+    model_timeout: float | None,
 ) -> TurnResult:
     if not context.pending_choices:
         return _ask("Нет списка вариантов для выбора.")
     pending = context.pending_choices[0]
     if not 1 <= number <= len(pending.options):
         return _ask(
-            f"Нет варианта №{number}. Выберите от 1 до {len(pending.options)}.",
+            f"Нет варианта №{number}. Вот что нашлось по запросу «{pending.query}»:",
             ask_kind=AskKind.TRACK_CHOICE,
             options=pending.options,
         )
@@ -241,13 +245,41 @@ async def _handle_choice(
     context.pending_choices.pop(0)
     deps.search_results[pending.query] = [track_option]
     decision = AgentDecision.model_validate(pending.draft)
-    return await _apply_decision(decision, context, deps)
+    return await _apply_decision(
+        decision, context, deps,
+        model=model,
+        model_timeout=model_timeout,
+        request=pending.request or pending.query,
+    )
+
+
+def _choice_ask(pending: PendingChoice) -> TurnResult:
+    """Явно сказать, что подходящей записи нет, и показать список для ручного выбора."""
+    if pending.role == "reference":
+        noun = "записи"
+        role = " для роли «образец»"
+    else:
+        noun = "песни"
+        role = ""
+    if pending.selection_failed:
+        head = f"Не смог автоматически выбрать подходящую {noun}{role} по запросу «{pending.query}»."
+    else:
+        head = f"Не нашёл подходящей {noun}{role} по запросу «{pending.query}»."
+    return _ask(
+        f"{head} Вот что нашлось по запросу:",
+        ask_kind=AskKind.TRACK_CHOICE,
+        options=pending.options,
+    )
 
 
 async def _prepare_tracks(
     decision: AgentDecision,
     context: ConversationContext,
     deps: AgentDeps,
+    *,
+    model: Model,
+    model_timeout: float | None,
+    request: str,
 ) -> TurnResult | None:
     roles: list[str] = ["source"]
     if decision.operation.needs_second_track:
@@ -279,14 +311,32 @@ async def _prepare_tracks(
         cover_reference = role == "reference" and decision.operation is Operation.RESTYLE_BY_REFERENCE
         if not options and not cover_reference:
             return _ask(f"По запросу «{query}» ничего не найдено. Уточните название или исполнителя.")
-        # Сохраняем кандидатов до выбора исходника, в том числе между ходами.
-        if len(options) > 1 or cover_reference:
+
+        selection_failed = False
+        if len(options) > 1:
+            outcome = await select_track(
+                model, message=request, role=role, query=query,
+                options=options, timeout=model_timeout,
+            )
+            selection_failed = outcome.failed
+            if outcome.number is not None:
+                index = outcome.number - 1
+                if cover_reference:
+                    # Сохраняем запасные варианты и исходный порядок выдачи в кеше.
+                    options = options.copy()
+                    options.insert(0, options.pop(index))
+                else:
+                    options = [options[index]]
+
+        if cover_reference or len(options) > 1:
             context.pending_choices.append(
                 PendingChoice(
                     role=role,  # type: ignore[arg-type]
                     query=query,
                     options=[ChoiceOption.model_validate(option.model_dump()) for option in options],
                     draft=decision.model_dump(mode="json"),
+                    request=request,
+                    selection_failed=selection_failed,
                 )
             )
             continue
@@ -300,14 +350,7 @@ async def _prepare_tracks(
         pending = context.pending_choices[0]
         if pending.role == "reference" and decision.operation is Operation.RESTYLE_BY_REFERENCE:
             return None  # Образец выберем после подготовки исходника.
-        role = pending.role
-        if decision.operation is Operation.MIX_TRACKS:
-            role = "первая песня" if role == "source" else "вторая песня"
-        return _ask(
-            f"По запросу «{pending.query}» найдено несколько записей для роли «{role}». Выберите номер.",
-            ask_kind=AskKind.TRACK_CHOICE,
-            options=pending.options,
-        )
+        return _choice_ask(pending)
 
     return None
 
@@ -408,6 +451,10 @@ async def _apply_decision(
     decision: AgentDecision,
     context: ConversationContext,
     deps: AgentDeps,
+    *,
+    model: Model,
+    model_timeout: float | None,
+    request: str,
 ) -> TurnResult:
     if decision.action == "ask":
         options = [ChoiceOption(number=number, label=label) for number, label in enumerate(decision.ask_options, start=1)]
@@ -419,7 +466,12 @@ async def _apply_decision(
     if decision.operation.needs_caption and not caption:
         return _ask("Уточните, что именно сделать и в каком стиле (caption на английском).")
 
-    problem = await _prepare_tracks(decision, context, deps)
+    problem = await _prepare_tracks(
+        decision, context, deps,
+        model=model,
+        model_timeout=model_timeout,
+        request=request,
+    )
     if problem is not None:
         return problem
 
@@ -547,7 +599,9 @@ async def run_turn(
 
     number = choice_number(message) if context.pending_choices and is_choice_message(message) else None
     if number is not None:
-        result = await _handle_choice(context, deps, number)
+        result = await _handle_choice(
+            context, deps, number, model=model, model_timeout=model_timeout,
+        )
         _remember(context, message, result)
         return result
 
@@ -591,7 +645,12 @@ async def run_turn(
             elif incomplete and fallback_model is not None:
                 response = _error("Модель вернула неполный план.", reason="model_response_error")
             else:
-                result = await _apply_decision(response, context, deps)
+                result = await _apply_decision(
+                    response, context, deps,
+                    model=candidate,
+                    model_timeout=model_timeout,
+                    request=message,
+                )
                 break
         result = response
         if result.reason == "track_search_error" or index + 1 == len(models):

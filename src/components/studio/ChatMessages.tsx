@@ -84,7 +84,7 @@ const MessageRow = memo(function MessageRow({ message }: { message: ChatMessage 
   return (
     <div className={`msg ${isBot ? 'bot' : 'user'}`}>
       <div className="bubble">
-        <span>{message.text}</span>
+        <span className="bubble-text">{message.text}</span>
         {message.audio && <AudioCard audio={message.audio} msgId={message.id} />}
         {isBot && message.mixId && <MixChip mixId={message.mixId} />}
         {isBot && message.songs && <SongList songs={message.songs} />}

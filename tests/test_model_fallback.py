@@ -63,6 +63,7 @@ class ModelFallbackTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(switches, ["model_response_error"])
         self.assertEqual(result.ask_kind, AskKind.TRACK_CHOICE)
+        self.assertIn("Не смог автоматически выбрать", result.message)
         self.assertEqual([option.track_id for option in result.options], ["bells:1", "bells:2"])
         self.assertEqual(calls, ["jingle bells"])
         self.assertEqual(downloaded, [])

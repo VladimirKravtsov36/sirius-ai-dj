@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 
 from pydantic_ai.messages import ModelResponse, ToolCallPart
@@ -6,6 +7,7 @@ from pydantic_ai.models.function import FunctionModel
 from agent import ConversationContext, Operation, run_turn
 from agent.outputs import AskKind, AudioRef
 from yandex_music_search import TrackMatch
+from tests.test_agent import FakeCatalog, ScriptedModel, track
 
 
 def model_reply(decision, calls):
@@ -17,9 +19,35 @@ def model_reply(decision, calls):
 
 
 class RequestFlowTests(unittest.IsolatedAsyncioTestCase):
-    async def test_search_only_returns_the_chosen_release_without_resolving_audio(self):
+    async def test_selector_timeout_allows_manual_choice_without_another_model_call(self):
+        context = ConversationContext()
+        catalog = FakeCatalog({"Demo": [
+            track("a:1", "Demo", ("A",), "Live"),
+            track("a:2", "Demo", ("A",), "Single"),
+        ]})
         calls = []
-        model = model_reply({"action": "ready", "operation": "search", "source_query": "Du hast"}, calls)
+
+        async def reply(messages, info):
+            calls.append(info.output_tools[0].name)
+            if len(calls) > 1:
+                await asyncio.sleep(5)
+            decision = {"action": "ready", "operation": "search", "source_query": "Demo"}
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, decision)])
+
+        model = FunctionModel(reply)
+        first = await run_turn("Найди Demo", context, model=model, search=catalog, model_timeout=0.5)
+        self.assertIn("Не смог автоматически выбрать", first.message)
+        picked = await run_turn("2", context, model=model, search=catalog)
+        self.assertEqual(picked.track.track_id, "a:2")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(catalog.calls, ["Demo"])
+
+    async def test_search_only_returns_the_chosen_release_without_resolving_audio(self):
+        scripted = ScriptedModel([
+            {"output": {"action": "ready", "operation": "search", "source_query": "Du hast"}},
+            {"output": {"number": 2}},
+        ])
+        model = FunctionModel(scripted)
         context = ConversationContext()
 
         def search(query):
@@ -32,13 +60,35 @@ class RequestFlowTests(unittest.IsolatedAsyncioTestCase):
         def resolve(*args, **kwargs):
             self.fail("Search-only must not resolve audio.")
 
-        first = await run_turn("Найди Du hast", context, model=model, search=search, resolve_audio=resolve)
-        chosen = await run_turn("2", context, model=model, search=search, resolve_audio=resolve)
-        self.assertEqual(first.ask_kind, AskKind.TRACK_CHOICE)
+        chosen = await run_turn("Найди Du hast", context, model=model, search=search, resolve_audio=resolve)
         self.assertEqual(chosen.kind, "ready")
         self.assertEqual(chosen.track.track_id, "demo:2")
         self.assertIsNone(chosen.plan)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(scripted.calls, 2)
+
+    async def test_invalid_selection_keeps_options_until_new_query(self):
+        context = ConversationContext()
+        catalog = FakeCatalog({
+            "Demo": [track("a:1", "Demo", ("A",), "Live"), track("a:2", "Demo", ("B",), "Single")],
+            "Other": [track("b:1", "Other", ("B",), "Album")],
+        })
+        scripted = ScriptedModel([
+            {"output": {"action": "ready", "operation": "search", "source_query": "Demo"}},
+            {"output": {"number": 3}},
+            {"output": {"action": "ready", "operation": "search", "source_query": "Other"}},
+        ])
+        model = FunctionModel(scripted)
+        first = await run_turn("Найди Demo", context, model=model, search=catalog)
+        self.assertEqual(first.ask_kind, AskKind.TRACK_CHOICE)
+        self.assertIn("Не смог автоматически выбрать", first.message)
+        again = await run_turn("9", context, model=model, search=catalog)
+        self.assertEqual(again.options, first.options)
+        self.assertIn("№9", again.message)
+        result = await run_turn("Найди Other", context, model=model, search=catalog)
+        self.assertEqual(result.track.track_id, "b:1")
+        self.assertFalse(context.pending_choices)
+        self.assertEqual(catalog.calls, ["Demo", "Other"])
+        self.assertEqual(scripted.calls, 3)
 
     async def test_short_scope_followup_reuses_audio_and_updates_whole_song_plan(self):
         calls = []

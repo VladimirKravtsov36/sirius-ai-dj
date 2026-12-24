@@ -24,6 +24,7 @@ import {
 import { chatStore } from '../services/chatStore';
 import { MIX_DURATION } from '../services/dj';
 import { downloadMix } from '../services/download';
+import { mediaUrl } from '../services/ravix';
 import type { Mix } from '../types';
 import { useUI } from './UIContext';
 
@@ -191,7 +192,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     el.addEventListener('error', onError);
 
     setMediaDuration(null);
-    el.src = audioUrl;
+    el.src = mediaUrl(audioUrl);
     el.load();
 
     return () => {

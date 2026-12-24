@@ -26,7 +26,7 @@ import { aiUrl, apiUrl } from '../services/config';
 import { askBackend, composeReply, prepareAudioFile, resolveSongs } from '../services/dj';
 import * as ravix from '../services/ravix';
 import { isRavixMode } from '../services/ravix';
-import type { RavixChatView } from '../services/ravix';
+import type { RavixChatView, RavixEvent } from '../services/ravix';
 import { rememberAudioUrl, releaseMessageAudio } from '../services/audioPlayer';
 import type { Song } from '../types';
 import { songLabel } from '../utils/format';
@@ -95,15 +95,31 @@ async function ensureAuth(): Promise<boolean> {
   return true;
 }
 
-function truncate(text: string, limit = 48): string {
-  return text.length > limit ? text.slice(0, limit - 1) + '…' : text;
-}
-
 /** Скольких событий чата мы уже отобразили (ключ в context чата). */
 function seenCount(chatId: string): number {
   const chat = chatStore.getChat(chatId);
   const value = chat?.context?.ravixSeen;
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+/**
+ * Название песни для микса версии: из события cover (сервер кладёт туда
+ * название исходного трека), иначе — последняя выбранная в чате песня.
+ */
+function coverMixName(chatId: string, event: RavixEvent): string {
+  const title = typeof event.title === 'string' ? event.title.trim() : '';
+  if (title) return title;
+  const chat = chatStore.getChat(chatId);
+  const picked = chat?.context?.pickedSongs;
+  if (Array.isArray(picked) && picked.length) {
+    const last = picked[picked.length - 1];
+    if (last && typeof last.title === 'string' && last.title.trim()) return last.title.trim();
+  }
+  for (let i = (chat?.messages.length || 0) - 1; i >= 0; i--) {
+    const selected = chat?.messages[i]?.selectedSong;
+    if (selected?.title && selected.title.trim()) return selected.title.trim();
+  }
+  return 'Новая версия';
 }
 
 /** Превращает новые события ravix в сообщения/миксы; true — генерация ещё идёт. */
@@ -124,21 +140,34 @@ function applyEvents(
   for (const event of events) {
     if (event.type === 'cover') {
       const signature = `${event.job_id || ''}|${event.ts || 0}|${event.status || ''}`;
-      if (applied.includes(signature)) continue;
+      const eventTitle = typeof event.title === 'string' ? event.title.trim() : '';
+      if (applied.includes(signature)) {
+        // Событие уже обработано, но у старого микса в имени мог остаться
+        // текст последнего сообщения — обновляем на название песни.
+        if (event.status === 'done' && event.result_audio_id && eventTitle) {
+          const existing = chatStore
+            .listMixes()
+            .find((m) => m.audioUrl === ravix.audioUrl(event.result_audio_id as string));
+          if (existing && existing.name !== eventTitle) {
+            chatStore.setMixName(existing.id, eventTitle);
+          }
+        }
+        continue;
+      }
       applied.push(signature);
       if (event.status === 'needs_input' && event.text) {
         chatStore.addMessage(chatId, 'bot', event.text);
       } else if (event.status === 'done' && event.result_audio_id) {
-        const lastUser = (chatStore.getChat(chatId)?.messages || [])
-          .filter((m) => m.role === 'user')
-          .slice(-1)[0];
         const audioUrl = ravix.audioUrl(event.result_audio_id);
-        // Без дублей при восстановлении: такая версия уже в плеере — пропускаем.
-        if (chatStore.listMixes().some((m) => m.audioUrl === audioUrl)) {
-          // сигнатура всё равно фиксируется ниже
+        // Без дублей при восстановлении: такая версия уже в плеере.
+        const existing = chatStore.listMixes().find((m) => m.audioUrl === audioUrl);
+        if (existing) {
+          if (eventTitle && existing.name !== eventTitle) {
+            chatStore.setMixName(existing.id, eventTitle);
+          }
         } else {
           const mix = chatStore.addMix({
-            name: truncate(lastUser ? lastUser.text : 'Новая версия'),
+            name: coverMixName(chatId, event),
             source: 'RAVIX · ACE-Step',
             chatId,
             audioUrl,

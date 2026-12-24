@@ -300,6 +300,8 @@ export interface ChatStore {
   listMixes(): Mix[];
   /** Сохраняет настоящую длительность аудио микса (секунды). */
   setMixDuration(id: string, durationSec: number): boolean;
+  /** Обновляет название микса (например, на название исходной песни). */
+  setMixName(id: string, name: string): boolean;
   setMixSaved(id: string, saved: boolean): boolean;
 }
 
@@ -585,6 +587,17 @@ export function createChatStore(adapter: StorageAdapter = createDefaultAdapter()
       mutate((s) => ({
         ...s,
         mixes: s.mixes.map((m) => (m.id === id ? { ...m, durationSec } : m)),
+      }));
+      return true;
+    },
+
+    setMixName(id, name) {
+      const mix = store.getMix(id);
+      const trimmed = typeof name === 'string' ? name.trim() : '';
+      if (!mix || !trimmed || mix.name === trimmed) return false;
+      mutate((s) => ({
+        ...s,
+        mixes: s.mixes.map((m) => (m.id === id ? { ...m, name: trimmed } : m)),
       }));
       return true;
     },

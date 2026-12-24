@@ -440,10 +440,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # --- статика: собранный SPA (npm run build → dist/) или заглушка ------
     dist = Path(os.environ.get("RAVIX_DIST", Path(__file__).resolve().parents[1] / "dist"))
-    if dist.is_dir() and (dist / "index.html").is_file():
-        # Монтирование после явных маршрутов: /login, /chats, /turns, /audio
-        # остаются у API; остальное (/, /assets/*, favicon) — SPA.
-        app.mount("/", StaticFiles(directory=dist, html=True), name="spa")
 
     @app.get("/", response_class=HTMLResponse)
     async def index() -> Response:
@@ -460,6 +456,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def ravix_js() -> PlainTextResponse:
         return PlainTextResponse("// Клиентский скрипт будет добавлен отдельно.\n",
                                  media_type="application/javascript")
+
+    # Монтирование самым последним: явные маршруты (/, /login, /chats, /turns,
+    # /audio, /ravix.js) приоритетнее; остальное (assets, favicon) — SPA.
+    if dist.is_dir() and (dist / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=dist, html=True), name="spa")
 
     return app
 

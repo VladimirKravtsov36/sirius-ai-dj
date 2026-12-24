@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
@@ -107,7 +108,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     agent: Agent = build_llm_agent(settings, storage) or StubAgent()
     ace = AceStepClient(settings.ace_url, settings.ace_key)
 
+    # Снимок хранит весь чат. Два хода, параллельная загрузка и завершение
+    # фоновой задачи должны последовательно читать и обновлять один снимок.
+    # Не удерживаем объекты неактивных чатов в памяти.
+    chat_locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
+
+    def chat_lock(sid: str, chat_id: str) -> asyncio.Lock:
+        return chat_locks.setdefault((sid, chat_id), asyncio.Lock())
+
     async def on_finish(job, result_audio_id: str | None, error: str | None) -> None:
+        async with chat_lock(job.sid, job.chat_id):
+            finish_chat(job, result_audio_id, error)
+
+    def finish_chat(job, result_audio_id: str | None, error: str | None) -> None:
         """Фоновое завершение задачи при закрытой вкладке: событие и снимок чата.
 
         Статус события = статусу задачи; повтор предлагается только для failed,
@@ -279,18 +292,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(422, "Не удалось обработать запись. Проверьте формат и длительность до 10 минут.") from error
 
         # После обработки перечитываем чат: за это время могла завершиться другая задача.
-        chat = _own_chat(sid, chat_id)
-        audio_id = new_id("mix" if len(files) == 2 else "upload")
-        title = " → ".join(names)
-        storage.save_generation(audio_id, {"sid": sid, "chat_id": chat_id, "status": "done",
-                                           "operation": "mix_tracks" if len(files) == 2 else "upload"})
-        storage.attach_generation_audio(audio_id, wav_bytes)
-        _append(chat, {"type": "user", "text": message or title, "attachment": True})
-        _append(chat, {"type": "cover", "status": "done", "job_id": audio_id,
-                       "title": title, "result_audio_id": audio_id, "durationSec": duration / 1000,
-                       "source": "Сведение" if len(files) == 2 else "Загруженное аудио"})
-        storage.save_chat(sid, chat_id, chat)
-        return _view(chat)
+        async with chat_lock(sid, chat_id):
+            chat = _own_chat(sid, chat_id)
+            audio_id = new_id("mix" if len(files) == 2 else "upload")
+            title = " → ".join(names)
+            storage.save_generation(audio_id, {"sid": sid, "chat_id": chat_id, "status": "done",
+                                               "operation": "mix_tracks" if len(files) == 2 else "upload"})
+            storage.attach_generation_audio(audio_id, wav_bytes)
+            _append(chat, {"type": "user", "text": message or title, "attachment": True})
+            _append(chat, {"type": "cover", "status": "done", "job_id": audio_id,
+                           "title": title, "result_audio_id": audio_id, "durationSec": duration / 1000,
+                           "source": "Сведение" if len(files) == 2 else "Загруженное аудио"})
+            storage.save_chat(sid, chat_id, chat)
+            return _view(chat)
 
     @app.post("/turns")
     async def turns(request: Request) -> dict[str, Any]:
@@ -303,18 +317,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # обычный ход требует и то и другое.
         if not chat_id or (not message and not retry_job_id):
             raise HTTPException(422, "Нужны chat_id и message (или retry_job_id)")
-        chat = _own_chat(sid, chat_id)
-        # seen_update (блок 06 §01): клиент подтверждает, что видел текущее
-        # состояние. Расхождение — 409 до любых записей (ревью: «Устаревший чат»).
-        seen = body.get("seen_update")
-        if seen is not None and abs(float(seen) - float(chat.get("updated", 0))) > 1e-9:
-            raise HTTPException(409, "Чат изменился — перечитайте состояние")
+        async with chat_lock(sid, chat_id):
+            chat = _own_chat(sid, chat_id)
+            # seen_update (блок 06 §01): клиент подтверждает, что видел текущее
+            # состояние. Расхождение — 409 до любых записей (ревью: «Устаревший чат»).
+            seen = body.get("seen_update")
+            if seen is not None and abs(float(seen) - float(chat.get("updated", 0))) > 1e-9:
+                raise HTTPException(409, "Чат изменился — перечитайте состояние")
 
-        if retry_job_id:
-            return await _retry(sid, chat, retry_job_id)
-        # player_version (блок 01 доски): «Для правки передаём номер версии».
-        player_version = body.get("player_version")
-        return await _turn(sid, chat, message, player_version)
+            if retry_job_id:
+                return await _retry(sid, chat, retry_job_id)
+            # player_version (блок 01 доски): «Для правки передаём номер версии».
+            player_version = body.get("player_version")
+            return await _turn(sid, chat, message, player_version)
 
     def _append(chat: dict[str, Any], event: dict[str, Any]) -> None:
         chat.setdefault("events", []).append({"ts": time.time(), **event})

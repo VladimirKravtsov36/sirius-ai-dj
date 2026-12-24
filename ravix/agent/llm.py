@@ -60,12 +60,22 @@ def build_llm_agent(settings, storage=None) -> LlmAgent | None:
     if models is None:
         return None
     if storage is not None:
-        from ..catalog import Catalog
+        from ..catalog import Catalog, local_track_id
 
         catalog = Catalog(storage)
         search = catalog.search
         resolve_audio = catalog.import_track
-        lyrics = lambda track_id: storage.get_lyrics(track_id)  # noqa: E731
+
+        def lyrics(track_id: str) -> str | None:
+            # ID бывают внешние (123:678 из Я.Музыки — их отдаёт поиск) и
+            # локальные (ya-123-678 из Storage — так их сохраняет импорт).
+            # get_lyrics кидает ValueError на двоеточии — поэтому прямой
+            # вызов в try, затем маппинг на локальный ID (ревью P1).
+            try:
+                direct = storage.get_lyrics(track_id)
+            except (ValueError, OSError):
+                direct = None
+            return direct or storage.get_lyrics(local_track_id(track_id))
     else:
         from agent.providers import default_lyrics, default_resolve_audio, default_search
 

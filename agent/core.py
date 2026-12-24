@@ -217,6 +217,10 @@ async def _handle_choice(
     context: ConversationContext,
     deps: AgentDeps,
     number: int,
+    *,
+    model: Model | None = None,
+    model_timeout: float | None = None,
+    message: str = "",
 ) -> TurnResult:
     if not context.pending_choices:
         return _ask("Нет списка вариантов для выбора.")
@@ -241,13 +245,17 @@ async def _handle_choice(
     context.pending_choices.pop(0)
     deps.search_results[pending.query] = [track_option]
     decision = AgentDecision.model_validate(pending.draft)
-    return await _apply_decision(decision, context, deps)
+    return await _apply_decision(decision, context, deps,
+                                 model=model, model_timeout=model_timeout,
+                                 message=message or pending.message)
 
 
 async def _prepare_tracks(
     decision: AgentDecision,
     context: ConversationContext,
     deps: AgentDeps,
+    *,
+    message: str = "",
 ) -> TurnResult | None:
     roles: list[str] = ["source"]
     if decision.operation.needs_second_track:
@@ -280,6 +288,8 @@ async def _prepare_tracks(
         if not options and not cover_reference:
             return _ask(f"По запросу «{query}» ничего не найдено. Уточните название или исполнителя.")
         # Сохраняем кандидатов до выбора исходника, в том числе между ходами.
+        # Исходная просьба едет вместе с черновиком: после выбора по номеру
+        # модель получает её и текст выбранного релиза (ревью P1).
         if len(options) > 1 or cover_reference:
             context.pending_choices.append(
                 PendingChoice(
@@ -287,6 +297,7 @@ async def _prepare_tracks(
                     query=query,
                     options=[ChoiceOption.model_validate(option.model_dump()) for option in options],
                     draft=decision.model_dump(mode="json"),
+                    message=message,
                 )
             )
             continue
@@ -423,7 +434,7 @@ async def _apply_decision(
     if decision.operation.needs_caption and not caption:
         return _ask("Уточните, что именно сделать и в каком стиле (caption на английском).")
 
-    problem = await _prepare_tracks(decision, context, deps)
+    problem = await _prepare_tracks(decision, context, deps, message=message)
     if problem is not None:
         return problem
 
@@ -568,7 +579,9 @@ async def run_turn(
 
     number = choice_number(message) if context.pending_choices and is_choice_message(message) else None
     if number is not None:
-        result = await _handle_choice(context, deps, number)
+        result = await _handle_choice(context, deps, number, model=model,
+                                      model_timeout=model_timeout,
+                                      message=context.pending_choices[0].message)
         _remember(context, message, result)
         return result
 

@@ -495,3 +495,47 @@ body.page-studio {
   margin: 0 auto !important;
 }
 
+/* Плеер: название всегда выше полосы перемотки. Название, перемотка и
+   транспорт лежат в одном потоковом блоке: длинное название переносится
+   на несколько строк и сдвигает полосу с кнопками вниз, не наслаиваясь. */
+.side-panel .result-card.show .player-body {
+  position: absolute !important;
+  left: 22px !important;
+  top: 20px !important;
+  width: calc(100% - 125px) !important;
+  max-width: 390px !important;
+  z-index: 6 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 14px !important;
+}
+.side-panel .result-card.show .player-body .player-track-info,
+.side-panel .result-card.show .player-body .seek-area,
+.side-panel .result-card.show .player-body .player-controls {
+  position: static !important;
+  left: auto !important;
+  top: auto !important;
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  transform: none !important;
+}
+.side-panel .result-card.show .player-body .player-track-info h3 {
+  margin: 0 !important;
+  overflow-wrap: anywhere !important;
+  white-space: normal !important;
+}
+.side-panel .result-card.show .player-body .player-controls {
+  justify-content: center !important;
+}
+@media (max-width: 700px) {
+  .side-panel .result-card.show .player-body {
+    left: 12px !important;
+    top: 18px !important;
+    width: calc(100% - 85px) !important;
+    max-width: 310px !important;
+    gap: 10px !important;
+  }
+}
+

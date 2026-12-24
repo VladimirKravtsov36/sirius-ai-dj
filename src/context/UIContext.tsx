@@ -49,8 +49,6 @@ interface UIContextValue {
   startRename(chatId: string | null): void;
   helpOpen: boolean;
   setHelpOpen(open: boolean): void;
-  drawerOpen: boolean;
-  setDrawerOpen(open: boolean): void;
 }
 
 const UIContext = createContext<UIContextValue | null>(null);
@@ -69,7 +67,6 @@ export function UIProvider({ children }: { children: ReactNode }) {
   const [chatMenu, setChatMenu] = useState<ChatMenuState | null>(null);
   const [renamingChatId, setRenamingChatId] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const toastTimer = useRef<number | undefined>(undefined);
   const confirmResolver = useRef<((result: boolean) => void) | null>(null);
@@ -81,26 +78,12 @@ export function UIProvider({ children }: { children: ReactNode }) {
     document.body.classList.add(`page-${view}`);
   }, [view]);
 
-  // Панель чатов (мобильная) — класс на body, как в исходнике.
-  useEffect(() => {
-    document.body.classList.toggle('chats-open', drawerOpen);
-  }, [drawerOpen]);
-
   const goView = useCallback((next: ViewName, opts?: { instant?: boolean }) => {
-    setView((current) => {
-      if (next !== 'about') {
-        if (opts?.instant) {
-          // Vinyl-переход: студия показывается сразу с верхней позиции.
-          window.scrollTo(0, 0);
-        } else {
-          // Студия и коллекция живут в #workspace — плавно прокручиваем к нему.
-          document.getElementById('workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-      } else if (current !== 'about') {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-      return next;
-    });
+    // Разделы начинаются от верха страницы: прокрутка к #workspace до смены
+    // класса на body давала неверный offset на мобильных.
+    setView(next);
+    if (opts?.instant) window.scrollTo(0, 0);
+    else window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const notify = useCallback((text: string) => {
@@ -166,10 +149,8 @@ export function UIProvider({ children }: { children: ReactNode }) {
       startRename: setRenamingChatId,
       helpOpen,
       setHelpOpen,
-      drawerOpen,
-      setDrawerOpen,
     }),
-    [view, goView, notify, toast, confirm, confirmState, resolveConfirm, pending, setStage, chatMenu, openChatMenu, renamingChatId, helpOpen, drawerOpen],
+    [view, goView, notify, toast, confirm, confirmState, resolveConfirm, pending, setStage, chatMenu, openChatMenu, renamingChatId, helpOpen],
   );
 
   return <UIContext.Provider value={value}>{children}</UIContext.Provider>;

@@ -1,7 +1,7 @@
 /**
  * Сайдбар студии: список чатов, поиск, создание, переименование,
- * кнопка справки. На мобильных превращается в выдвижную панель (CSS по
- * body.chats-open), поэтому смена чата закрывает её.
+ * кнопка справки. На мобильных становится компактной верхней панелью
+ * с горизонтальной лентой чатов (CSS в app.css).
  */
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
@@ -34,12 +34,10 @@ export const Sidebar = memo(function Sidebar() {
     if (window.matchMedia('(pointer:fine)').matches) {
       document.getElementById('prompt')?.focus();
     }
-    ui.setDrawerOpen(false); // смена чата закрывает мобильную панель
   };
 
   const startNewChat = () => {
     chatStore.createChat();
-    ui.setDrawerOpen(false);
     document.getElementById('prompt')?.focus();
   };
 

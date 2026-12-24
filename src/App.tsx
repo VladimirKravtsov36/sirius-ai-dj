@@ -6,7 +6,6 @@ import { UIProvider } from './context/UIContext';
 import { GlobalNav } from './components/GlobalNav';
 import { LandingPage } from './pages/LandingPage';
 import { StudioPage } from './pages/StudioPage';
-import { BottomNav } from './components/overlays/BottomNav';
 import { ChatMenu } from './components/overlays/ChatMenu';
 import { ConfirmDialog } from './components/overlays/ConfirmDialog';
 import { HelpDialog } from './components/overlays/HelpDialog';
@@ -26,7 +25,6 @@ export default function App() {
           <Toast />
           <ConfirmDialog />
           <HelpDialog />
-          <BottomNav />
         </ChatFlowProvider>
       </PlayerProvider>
     </UIProvider>

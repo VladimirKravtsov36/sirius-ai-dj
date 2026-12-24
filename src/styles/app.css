@@ -539,3 +539,499 @@ body.page-studio {
   }
 }
 
+/* Заголовок чата не распирает шапку панели длинным названием. */
+.ws-head > div,
+.panel-head > div {
+  min-width: 0;
+}
+.ws-head > div {
+  max-width: 100%;
+}
+.ws-chat-title {
+  display: block;
+  max-width: 100%;
+}
+
+/* Оверлеи всегда выше закреплённой шапки (z-index 10000). */
+.help-overlay {
+  z-index: 10010;
+}
+.confirm-overlay {
+  z-index: 10020;
+}
+.chat-menu {
+  z-index: 10030;
+}
+.toast {
+  z-index: 10040;
+}
+
+/* ============================================================================
+   Мобильная версия (≤900px): единая колонка без горизонтальных сдвигов.
+   Нижнее меню убрано — навигация остаётся в верхней шапке.
+   ============================================================================ */
+@media (max-width: 900px) {
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+  body.page-studio,
+  body.page-collection {
+    min-width: 0 !important;
+    overflow-x: hidden !important;
+  }
+
+  #workspace.app,
+  body.page-studio #workspace.app,
+  body.page-collection #workspace.app {
+    display: block !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    gap: 0 !important;
+  }
+  body.page-studio #workspace.app,
+  body.page-collection #workspace.app {
+    padding-top: 68px !important;
+  }
+
+  /* Сайдбар студии на мобильном — компактная верхняя панель чатов,
+     а не выдвижной ящик и не боковая колонка. */
+  #workspace > .sidebar,
+  body.page-studio #workspace > .sidebar {
+    position: relative !important;
+    inset: auto !important;
+    grid-column: auto !important;
+    grid-row: auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    flex-wrap: nowrap !important;
+    gap: 8px !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 10px 14px 12px !important;
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--accLine, rgba(177, 74, 237, 0.22)) !important;
+    transform: none !important;
+    overflow: visible !important;
+    z-index: 5 !important;
+  }
+  #workspace > .sidebar > .brand {
+    display: none !important;
+  }
+  #workspace > .sidebar .chats {
+    flex: none !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+  }
+  #workspace > .sidebar .chats-head {
+    min-height: 30px !important;
+    margin: 0 !important;
+    padding-right: 44px !important;
+  }
+  #workspace > .sidebar .chats-head .nav-label {
+    display: block !important;
+    margin: 0 !important;
+  }
+  #workspace > .sidebar .chat-search {
+    width: 100% !important;
+    margin: 0 !important;
+  }
+  #workspace > .sidebar .chat-list {
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 6px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    padding: 2px 0 4px !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    scrollbar-width: none !important;
+  }
+  #workspace > .sidebar .chat-list::-webkit-scrollbar {
+    display: none !important;
+  }
+  #workspace > .sidebar .chat-item {
+    flex: 0 0 auto !important;
+    max-width: 72vw !important;
+    min-height: 36px !important;
+    padding: 6px 6px 6px 12px !important;
+    border: 1px solid var(--accLine, rgba(177, 74, 237, 0.22)) !important;
+    border-radius: 99px !important;
+    white-space: nowrap !important;
+  }
+  #workspace > .sidebar .chat-item.active::before {
+    display: none !important;
+  }
+  #workspace > .sidebar .chat-menu-btn {
+    opacity: 1 !important;
+    width: 24px !important;
+    height: 24px !important;
+  }
+  #workspace > .sidebar .chat-rename {
+    width: 160px !important;
+    max-width: 60vw !important;
+  }
+  /* Кнопка «Помощь» — компактной иконкой в правом верхнем углу панели чатов. */
+  #workspace > .sidebar .side-bottom {
+    position: absolute !important;
+    top: 8px !important;
+    right: 12px !important;
+    display: block !important;
+    margin: 0 !important;
+  }
+  #workspace > .sidebar .help-entry {
+    width: 34px !important;
+    height: 34px !important;
+    padding: 0 !important;
+    border-radius: 50% !important;
+    justify-content: center !important;
+    gap: 0 !important;
+  }
+  #workspace > .sidebar .help-entry-label {
+    display: none !important;
+  }
+  #workspace > .sidebar .help-entry-q {
+    flex: 0 0 30px !important;
+    width: 30px !important;
+    height: 30px !important;
+    box-shadow: none !important;
+  }
+
+  #workspace > .main,
+  body.page-studio #workspace > .main,
+  body.page-collection #workspace > .main {
+    grid-column: auto !important;
+    grid-row: auto !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 14px 12px calc(28px + env(safe-area-inset-bottom)) !important;
+    overflow-x: clip !important;
+  }
+  body.page-studio #workspace .topbar,
+  body.page-collection #workspace .topbar {
+    display: none !important;
+  }
+
+  /* Студия: чат и плеер друг под другом. */
+  body.page-studio #workspace .content-grid {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 12px !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    scroll-margin-top: 72px !important;
+  }
+  body.page-studio #workspace .content-grid > .chat,
+  body.page-studio #workspace .content-grid > .side-panel {
+    grid-column: auto !important;
+    grid-row: auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+  }
+  body.page-studio #workspace .content-grid > .panel.chat {
+    display: flex !important;
+    flex-direction: column !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    padding: 14px !important;
+  }
+  body.page-studio #workspace .panel.chat .panel-head {
+    margin-bottom: 10px !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    overflow: hidden !important;
+  }
+  body.page-studio #workspace .panel.chat .panel-head > div {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    overflow: hidden !important;
+  }
+  body.page-studio #workspace .ws-chat-title {
+    display: block !important;
+    max-width: 100% !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+  body.page-studio #workspace .panel.chat .messages {
+    flex: 0 1 auto !important;
+    min-height: 170px !important;
+    max-height: 48vh !important;
+    overflow-y: auto !important;
+    padding: 2px 2px 10px !important;
+  }
+  body.page-studio #workspace .panel.chat .composer {
+    flex: 0 0 auto !important;
+    margin-top: 10px !important;
+  }
+  body.page-studio #workspace .panel.chat .composer input {
+    min-width: 0 !important;
+  }
+
+  /* Плеер: обычная карточка в потоке под чатом — без фиксированного
+     позиционирования и огромной пластинки, уходящей за экран. */
+  body.page-studio #workspace .content-grid > .side-panel.player-mode,
+  .side-panel {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+  }
+  .side-panel .result-card.show {
+    position: relative !important;
+    inset: auto !important;
+    transform: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 16px !important;
+    display: block !important;
+    overflow: hidden !important;
+    border: 1px solid var(--accLine, rgba(177, 74, 237, 0.22)) !important;
+    border-radius: 18px !important;
+    background: radial-gradient(
+      circle at 50% 18%,
+      var(--c-592727, #4a2430) 0%,
+      var(--c-351818, #2f1a1a) 50%,
+      var(--c-241111, #1e1414) 100%
+    ) !important;
+    box-shadow: 0 18px 44px rgba(3, 4, 12, 0.45) !important;
+    z-index: auto !important;
+    pointer-events: auto !important;
+  }
+  .side-panel .result-card.show .vinyl-stage {
+    position: relative !important;
+    inset: auto !important;
+    width: 148px !important;
+    height: 148px !important;
+    margin: 0 auto 6px !important;
+    display: grid !important;
+    place-items: center !important;
+    overflow: visible !important;
+    z-index: 1 !important;
+    pointer-events: none !important;
+  }
+  .side-panel .result-card.show .vinyl-stage::before,
+  .side-panel .result-card.show .tonearm,
+  .side-panel .result-card.show .player-heading {
+    display: none !important;
+  }
+  .side-panel .result-card.show .vinyl-stage .ravix-vinyl {
+    position: relative !important;
+    inset: auto !important;
+    width: 140px !important;
+    height: 140px !important;
+    max-width: none !important;
+    margin: 0 auto !important;
+  }
+  .side-panel .result-card.show .player-body {
+    position: static !important;
+    inset: auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    z-index: 2 !important;
+    gap: 12px !important;
+  }
+  .side-panel .result-card.show .player-body .player-track-info,
+  .side-panel .result-card.show .player-body .seek-area,
+  .side-panel .result-card.show .player-body .player-controls {
+    position: static !important;
+    inset: auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    transform: none !important;
+  }
+  .side-panel .result-card.show .seek-area input[type="range"],
+  .side-panel .result-card.show .volume-row input[type="range"] {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+  }
+  .side-panel .result-card.show .player-track-info {
+    text-align: center !important;
+  }
+  .side-panel .result-card.show .player-track-info h3 {
+    margin: 0 !important;
+    font-size: clamp(19px, 5.4vw, 25px) !important;
+    line-height: 1.22 !important;
+    overflow-wrap: anywhere !important;
+  }
+  .side-panel .result-card.show .track-source-label,
+  .side-panel .result-card.show .player-track-info p {
+    display: none !important;
+  }
+  .side-panel .result-card.show .player-body .player-controls {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) 34px 46px 34px minmax(0, 1fr) !important;
+    align-items: center !important;
+    justify-items: center !important;
+    gap: 4px !important;
+    width: 100% !important;
+    max-width: 360px !important;
+    margin: 0 auto !important;
+  }
+  .side-panel .result-card.show .player-controls .small-btn {
+    padding: 7px 4px !important;
+    font-size: 9px !important;
+    min-width: 0 !important;
+    white-space: nowrap !important;
+  }
+  .side-panel .result-card.show .player-controls .track-skip {
+    width: 34px !important;
+    min-width: 34px !important;
+  }
+  .side-panel .result-card.show .player-controls .main-play {
+    grid-column: 3 !important;
+    grid-row: 1 !important;
+    width: 46px !important;
+    height: 46px !important;
+    margin: 0 !important;
+    font-size: 18px !important;
+  }
+  .side-panel .result-card.show .player-controls .save-control {
+    justify-self: start !important;
+  }
+  .side-panel .result-card.show .player-controls .download-control {
+    justify-self: end !important;
+  }
+
+  /* Коллекция: скрываем сайдбар и даём карточкам занять всю ширину. */
+  body.page-collection #workspace .sidebar {
+    display: none !important;
+  }
+  body.page-collection #workspace .main {
+    max-width: 760px !important;
+    margin: 0 auto !important;
+  }
+  body.page-collection #workspace .view-collection {
+    margin-top: 0 !important;
+  }
+  body.page-collection .col-grid {
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)) !important;
+  }
+  body.page-collection .col-card {
+    min-width: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: hidden !important;
+  }
+  body.page-collection .col-head,
+  body.page-collection .col-foot,
+  body.page-collection .col-actions {
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+  body.page-collection .col-chat {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+  }
+  body.page-collection .col-dur {
+    flex: 0 0 auto !important;
+  }
+  body.page-collection .col-actions {
+    flex-wrap: wrap !important;
+  }
+  body.page-collection .col-play {
+    min-width: 0 !important;
+  }
+  body.page-collection .col-dl {
+    flex: 0 0 auto !important;
+    white-space: nowrap !important;
+  }
+  .bubble {
+    overflow-wrap: anywhere;
+  }
+  .chat-menu {
+    z-index: 10030 !important;
+  }
+  .toast {
+    bottom: calc(16px + env(safe-area-inset-bottom)) !important;
+  }
+}
+
+
+@media (max-width: 560px) {
+  body.page-studio #workspace.app,
+  body.page-collection #workspace.app {
+    padding-top: 62px !important;
+  }
+  #workspace > .sidebar,
+  body.page-studio #workspace > .sidebar {
+    padding: 8px 12px 10px !important;
+  }
+  #workspace > .main,
+  body.page-studio #workspace > .main,
+  body.page-collection #workspace > .main {
+    padding: 12px 10px calc(24px + env(safe-area-inset-bottom)) !important;
+  }
+  body.page-studio #workspace .content-grid > .panel.chat {
+    padding: 12px !important;
+  }
+  body.page-studio #workspace .panel.chat .messages {
+    min-height: 150px !important;
+    max-height: 46vh !important;
+  }
+  .side-panel .result-card.show {
+    padding: 14px !important;
+  }
+  .side-panel .result-card.show .vinyl-stage {
+    width: 124px !important;
+    height: 124px !important;
+  }
+  .side-panel .result-card.show .vinyl-stage .ravix-vinyl {
+    width: 118px !important;
+    height: 118px !important;
+  }
+  .side-panel .result-card.show .player-body .player-controls {
+    grid-template-columns: minmax(0, 1fr) 30px 42px 30px minmax(0, 1fr) !important;
+    gap: 3px !important;
+  }
+  .side-panel .result-card.show .player-controls .small-btn {
+    padding: 6px 3px !important;
+    font-size: 8.5px !important;
+  }
+  .side-panel .result-card.show .player-controls .track-skip {
+    width: 30px !important;
+    min-width: 30px !important;
+  }
+  .side-panel .result-card.show .player-controls .main-play {
+    width: 42px !important;
+    height: 42px !important;
+    font-size: 16px !important;
+  }
+  body.page-collection .col-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+

@@ -56,38 +56,5 @@
 .help-ok:active{transform:scale(.98)}
 @media(max-width:560px){.help-card{max-height:92vh;border-radius:18px}.help-head{padding:20px 18px 12px}.help-body{padding:12px 14px 2px}.help-sec{padding:12px}.help-foot{padding:12px 14px 16px}}
 
-/* ---------- Мобильная навигация: нижнее меню + выдвижная панель чатов ---------- */
-.bottom-nav,.drawer-backdrop{display:none}
-
-@media(max-width:850px){
-  .bottom-nav{position:fixed;left:0;right:0;bottom:0;z-index:120;display:flex;gap:4px;padding:7px 12px calc(8px + env(safe-area-inset-bottom));background:var(--c-1f1010);border-top:1px solid var(--line);box-shadow:0 -12px 30px rgba(0,0,0,.35)}
-  .bn-btn{position:relative;flex:1 1 0;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 4px;border:0;background:transparent;color:var(--c-8a6d6d);font-size:10px;font-weight:700;letter-spacing:.2px;border-radius:12px;cursor:pointer;transition:color .15s,background .15s}
-  .bn-btn svg{width:21px;height:21px}
-  .bn-btn:active{transform:scale(.96)}
-  .bn-btn.active{color:var(--red);background:var(--c-2b1515)}
-  .bn-badge{position:absolute;top:1px;left:calc(50% + 6px);min-width:16px;height:16px;border-radius:99px;background:linear-gradient(135deg,var(--red),var(--pink));color:#fff;font:800 9.5px/16px 'DM Sans','Rubik',sans-serif;padding:0 4px;text-align:center;box-shadow:0 4px 10px var(--c-d6454555)}
-  .drawer-backdrop{display:block;position:fixed;inset:0;z-index:140;background:rgba(10,5,5,.55);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);opacity:0;transition:opacity .22s ease}
-  .drawer-backdrop[hidden]{display:none}
-  body.chats-open .drawer-backdrop{opacity:1}
-  /* сайдбар превращается в выдвижную панель чатов */
-  .sidebar{position:fixed;top:0;bottom:0;left:0;z-index:150;width:min(330px,88vw);height:auto;min-height:0;flex-direction:column;flex-wrap:nowrap;align-items:stretch;justify-content:flex-start;gap:0;padding:16px 14px 12px;transform:translateX(-105%);transition:transform .26s cubic-bezier(.22,1,.36,1);overflow-y:auto;border-right:1px solid var(--line);border-bottom:0;overscroll-behavior:contain}
-  body.chats-open .sidebar{transform:none;box-shadow:26px 0 70px rgba(0,0,0,.55)}
-  .sidebar .nav{display:none}
-  .nav-label{display:none}
-  .chats-head .nav-label{display:block;margin:0}
-  .chats{flex:1 1 auto;order:0;margin:14px 0 0;min-height:0}
-  .chats-head{margin:0 0 10px}
-  .chat-list{flex-direction:column;flex-wrap:nowrap;gap:6px;overflow-x:hidden;overflow-y:auto;padding:2px}
-  .chat-item{max-width:none;flex:0 0 auto;min-height:44px;padding:8px 8px 8px 14px;border-radius:14px}
-  .chat-item.active::before{display:block}
-  /* меню чата и тост — над панелью и нижним меню */
-  .chat-menu{z-index:160}
-  .toast{bottom:calc(76px + env(safe-area-inset-bottom))}
-  /* контент не уезжает под нижнее меню */
-  .main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
-  /* енот чуть ниже, чтобы была видна надпись героя; контейнер выше, чтобы деки не обрезались */
-  .dj-wrap.mascot-wrap{height:288px}
-  .mascot-image{transform:translateY(-2px) scale(1.06)!important}
-  /* бейдж количества чатов — над иконкой кнопки */
-  .bn-badge{left:calc(50% + 2px)}
-}
+/* Нижнее меню и выдвижная панель чатов убраны: на мобильных навигация
+   остаётся в верхней шапке, а чаты — компактной лентой над перепиской. */

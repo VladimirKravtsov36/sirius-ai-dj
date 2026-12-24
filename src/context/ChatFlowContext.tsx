@@ -72,7 +72,14 @@ async function ensureAuth(): Promise<boolean> {
   }
   const entered = window.prompt('Введите пароль сервера RAVIX:');
   if (!entered) return false;
-  await ravix.login(entered);
+  try {
+    await ravix.login(entered);
+  } catch (error) {
+    if (error instanceof ravix.RavixApiError && error.status === 401) {
+      throw new Error('Неверный пароль сервера — отправьте сообщение ещё раз и введите правильный.');
+    }
+    throw error;
+  }
   ravix.storePassword(entered);
   return true;
 }

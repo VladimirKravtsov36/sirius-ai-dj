@@ -8,6 +8,8 @@ ACESTEP_URL (127.0.0.1:18002), ACESTEP_API_KEY (необязателен: наш
 
 from __future__ import annotations
 
+import base64
+import hmac
 import logging
 import os
 import re
@@ -27,7 +29,7 @@ from .acestep_client import AceStepClient
 from .agent import Agent, AgentReply, StubAgent
 from .agent.llm import build_llm_agent
 from .jobs import JobManager, POLL_INTERVAL_S
-from .sessions import COOKIE_MAX_AGE_S, COOKIE_NAME, Sessions
+from .sessions import COOKIE_MAX_AGE_S, COOKIE_NAME, Sessions, sid_for_password
 from .storage.files import Storage, new_id
 
 LOGGER = logging.getLogger(__name__)
@@ -50,6 +52,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        _load_dotenv()
         key = os.environ.get("ACESTEP_API_KEY", "")
         if not key and ACE_KEY_FILE.is_file():
             key = ACE_KEY_FILE.read_text(encoding="utf-8").strip()
@@ -69,6 +72,23 @@ def detect_vocal_language(lyrics: str, metadata: dict[str, Any]) -> str:
     if len(lang) == 2:
         return lang
     return "ru" if CYRILLIC.search(lyrics or "") else "en"
+
+
+def _load_dotenv() -> None:
+    """KEY=VALUE из .env рядом с запуском — в окружение, не затирая явное.
+
+    `python -m ravix.main` сам .env не читает, а .env.example описывает
+    именно файл; без этого переменные «в файле» молча не действуют.
+    """
+    env_file = Path(".env")
+    if not env_file.is_file():
+        return
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip())
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -130,11 +150,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="AI DJ RAVIX", version="0.1.0", lifespan=lifespan)
 
     # --- вход и сессии ----------------------------------------------------
+    def _header_password(request: Request) -> str:
+        """Пароль из заголовка: base64 (клиент) или сырой текст (curl)."""
+        value = request.headers.get("X-Ravix-Password") or ""
+        if not value and (auth := request.headers.get("Authorization", "")).startswith("Bearer "):
+            value = auth[len("Bearer "):]
+        if not value:
+            return ""
+        try:
+            return base64.b64decode(value, validate=True).decode("utf-8")
+        except Exception:  # noqa: BLE001 - не base64 — считаем сырым паролем
+            return value
+
     def require_sid(request: Request) -> str:
+        """Cookie сессии; без него — пароль заголовком (браузеры без cookie:
+        iframe-предпросмотр, строгая приватность), стабильный sid по паролю."""
         sid = request.cookies.get(COOKIE_NAME)
-        if not sessions.valid(sid):
-            raise HTTPException(401, "Требуется вход")
-        return sid
+        if sessions.valid(sid):
+            return sid
+        header = _header_password(request)
+        if header and hmac.compare_digest(header.encode("utf-8"),
+                                          settings.password.encode("utf-8")):
+            return sid_for_password(header)
+        raise HTTPException(401, "Требуется вход")
 
     def _own_chat(sid: str, chat_id: str) -> dict[str, Any]:
         _check_id(chat_id)

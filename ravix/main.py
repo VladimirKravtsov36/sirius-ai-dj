@@ -17,9 +17,15 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
+from starlette.datastructures import UploadFile
+
+from audio_prepare import AudioPrepareError, FFmpegUnavailableError
+from .attachments import FILE_LIMIT, prepare_attachments, render_transition
+from . import mixing
 from fastapi.responses import (HTMLResponse, JSONResponse, PlainTextResponse,
                                Response, FileResponse)
 from fastapi.staticfiles import StaticFiles
@@ -155,7 +161,19 @@ def create_app(
     lyrics_service = lyrics_service or build_lyrics_service(settings, storage)
     launch_lock = asyncio.Lock()
 
+    # Снимок хранит весь чат. Два хода, параллельная загрузка и завершение
+    # фоновой задачи должны последовательно читать и обновлять один снимок.
+    # Не удерживаем объекты неактивных чатов в памяти.
+    chat_locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
+
+    def chat_lock(sid: str, chat_id: str) -> asyncio.Lock:
+        return chat_locks.setdefault((sid, chat_id), asyncio.Lock())
+
     async def on_finish(job, result_audio_id: str | None, error: str | None) -> None:
+        async with chat_lock(job.sid, job.chat_id):
+            finish_chat(job, result_audio_id, error)
+
+    def finish_chat(job, result_audio_id: str | None, error: str | None) -> None:
         """Фоновое завершение задачи при закрытой вкладке: событие и снимок чата.
 
         Статус события = статусу задачи; повтор предлагается только для failed,
@@ -255,6 +273,7 @@ def create_app(
                 event.update(_song_info(track_id))
         return {"id": chat["id"], "title": chat.get("title", "Новый чат"),
                 "updated": chat.get("updated", 0), "events": chat.get("events", []),
+                "mix_draft": mixing.public_draft(chat.get("mix_draft")),
                 "active_job": chat.get("active_job")}
 
     def _check_id(value: str) -> None:
@@ -302,6 +321,89 @@ def create_app(
         return job.public_view()
 
     # --- ход диалога ------------------------------------------------------
+    audio_slots = asyncio.Semaphore(2)
+
+    @app.post("/chats/{chat_id}/audio")
+    async def attach_audio(chat_id: str, request: Request) -> dict[str, Any]:
+        sid = require_sid(request)
+        _own_chat(sid, chat_id)
+        size = request.headers.get("content-length", "")
+        if not size.isdecimal() or int(size) > 2 * FILE_LIMIT + 65536:
+            raise HTTPException(413, "Прикрепите до двух записей по 40 МБ.")
+        async with audio_slots, request.form(max_files=2, max_fields=1) as form:
+            files = form.getlist("files")
+            if not 1 <= len(files) <= 2 or not all(isinstance(f, UploadFile) for f in files):
+                raise HTTPException(422, "Прикрепите одну запись или две для сведения.")
+            if any(not f.size or f.size > FILE_LIMIT for f in files):
+                raise HTTPException(413, "Каждая запись должна быть от 1 байта до 40 МБ.")
+            names = [Path(f.filename or "Аудио").stem[:100] for f in files]
+            message = str(form.get("message") or "").strip()[:1000]
+            try:
+                prepared = await asyncio.to_thread(prepare_attachments, files)
+            except FFmpegUnavailableError as error:
+                raise HTTPException(503, "На сервере недоступен FFmpeg.") from error
+            except AudioPrepareError as error:
+                raise HTTPException(422, "Не удалось обработать запись. Проверьте формат и длительность до 10 минут.") from error
+
+        # После обработки перечитываем чат: за это время могла завершиться другая задача.
+        async with chat_lock(sid, chat_id):
+            chat = _own_chat(sid, chat_id)
+            records = []
+            for name, (data, duration) in zip(names, prepared):
+                audio_id = await asyncio.to_thread(save_recording, sid, chat_id, data, "upload")
+                records.append({"id": audio_id, "title": name or "Аудио", "version": None,
+                                "artists": [], "chat": chat["title"], "durationSec": duration / 1000})
+            chat.setdefault("mix_inputs", []).extend(records)
+            _append(chat, {"type": "user", "text": message or " → ".join(names), "attachment": True})
+            if len(records) == 1:
+                add_recording(chat, records[0], "Загруженное аудио")
+            await asyncio.to_thread(mixing.add_files, chat, records, message, storage, sid)
+            reset_choices(chat)
+            storage.save_chat(sid, chat_id, chat)
+            return _view(chat)
+
+    def save_recording(sid: str, chat_id: str, data: bytes, operation: str) -> str:
+        audio_id = new_id("mix" if operation == "mix_tracks" else "upload")
+        storage.save_generation(audio_id, {"sid": sid, "chat_id": chat_id,
+                                           "status": "done", "operation": operation})
+        storage.attach_generation_audio(audio_id, data)
+        return audio_id
+
+    def add_recording(chat: dict, track: dict, source: str) -> None:
+        _append(chat, {"type": "cover", "status": "done", "job_id": track["id"],
+                       "title": track["title"], "result_audio_id": track["id"],
+                       "durationSec": track["durationSec"], "source": source})
+
+    def reset_choices(chat: dict) -> None:
+        state = chat.get("agent_state")
+        if state:
+            state["pending_choices"] = []
+            state["pending_plan"] = None
+            state["pending_interval"] = None
+
+    async def mix_turn(sid: str, chat: dict, label: str | mixing.MixStep) -> dict:
+        if label is mixing.MixStep.CONFIRM:
+            first, second = chat["mix_draft"]["tracks"]
+            a = mixing.owned_audio(storage, sid, first)
+            b = mixing.owned_audio(storage, sid, second)
+            try:
+                async with audio_slots:
+                    data, duration = await asyncio.to_thread(render_transition, a, b)
+                    audio_id = await asyncio.to_thread(save_recording, sid, chat["id"], data, "mix_tracks")
+            except FFmpegUnavailableError as error:
+                raise HTTPException(503, "На сервере недоступен FFmpeg.") from error
+            except AudioPrepareError as error:
+                raise HTTPException(422, str(error)) from error
+            _append(chat, {"type": "user", "text": "Свести"})
+            add_recording(chat, {"id": audio_id, "durationSec": duration / 1000,
+                                 "title": first["title"] + " → " + second["title"]}, "Сведение")
+            chat.pop("mix_draft")
+        else:
+            _append(chat, {"type": "user", "text": label})
+        reset_choices(chat)
+        storage.save_chat(sid, chat["id"], chat)
+        return _view(chat)
+
     @app.post("/turns")
     async def turns(request: Request) -> dict[str, Any]:
         sid = require_sid(request)
@@ -311,20 +413,25 @@ def create_app(
         retry_job_id = str(body.get("retry_job_id") or "")
         # Повтор допускает пустой message (клиент шлёт {chat_id, retry_job_id});
         # обычный ход требует и то и другое.
-        if not chat_id or (not message and not retry_job_id):
+        if not chat_id or (not message and not retry_job_id and body.get("mix_action") is None):
             raise HTTPException(422, "Нужны chat_id и message (или retry_job_id)")
-        chat = _own_chat(sid, chat_id)
-        # seen_update (блок 06 §01): клиент подтверждает, что видел текущее
-        # состояние. Расхождение — 409 до любых записей (ревью: «Устаревший чат»).
-        seen = body.get("seen_update")
-        if seen is not None and abs(float(seen) - float(chat.get("updated", 0))) > 1e-9:
-            raise HTTPException(409, "Чат изменился — перечитайте состояние")
+        async with chat_lock(sid, chat_id):
+            chat = _own_chat(sid, chat_id)
+            # seen_update (блок 06 §01): клиент подтверждает, что видел текущее
+            # состояние. Расхождение — 409 до любых записей (ревью: «Устаревший чат»).
+            seen = body.get("seen_update")
+            if seen is not None and abs(float(seen) - float(chat.get("updated", 0))) > 1e-9:
+                raise HTTPException(409, "Чат изменился — перечитайте состояние")
 
-        if retry_job_id:
-            return await _retry(sid, chat, retry_job_id)
-        # player_version (блок 01 доски): «Для правки передаём номер версии».
-        player_version = body.get("player_version")
-        return await _turn(sid, chat, message, player_version)
+            if retry_job_id:
+                return await _retry(sid, chat, retry_job_id)
+            # player_version (блок 01 доски): «Для правки передаём номер версии».
+            player_version = body.get("player_version")
+            action = body.get("mix_action")
+            label = await asyncio.to_thread(mixing.interpret, chat, message, action, player_version, storage, sid)
+            if label is not None:
+                return await mix_turn(sid, chat, label)
+            return await _turn(sid, chat, message, player_version)
 
     def _append(chat: dict[str, Any], event: dict[str, Any]) -> None:
         chat.setdefault("events", []).append({"ts": time.time(), **event})
@@ -384,7 +491,10 @@ def create_app(
         reply: AgentReply = await agent.run_turn(message, chat)
         _append(chat, {"type": "user", "text": message})
         if reply.kind != "cover_plan" or reply.plan is None:
-            _append(chat, {"type": "assistant", "text": reply.text or ""})
+            event = {"type": "assistant", "text": reply.text or ""}
+            if reply.choices:
+                event["choices"] = list(reply.choices)
+            _append(chat, event)
             storage.save_chat(sid, chat["id"], chat)
             return _view(chat)
         plan = _with_reference_fallback({
@@ -468,7 +578,6 @@ def create_app(
                 raise HTTPException(422, f"Аудио версии недоступно: {edit_audio_id}")
             src_path = edit_path
             plan = {**plan, "edit_version_audio_id": edit_audio_id}
-        _append(chat, {"type": "assistant", "text": "Создаю новую версию трека…"})
         job = jobs.submit(
             sid=sid, chat_id=chat["id"], plan=plan,
             lyrics=lyrics,

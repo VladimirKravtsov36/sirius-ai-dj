@@ -217,12 +217,15 @@ class TestStatePersistence:
         })
         resolver = FakeResolver({"y:2": "trk-src-ru", "y:ref": "trk-ref-jazz"})
         lyrics = lambda track_id: "Знаешь ли ты, ночью долгой"  # noqa: E731
-        agent = LlmAgent(FunctionModel(ScriptedModel([READY_WITH_REFERENCE])),
+        agent = LlmAgent(FunctionModel(ScriptedModel([READY_WITH_REFERENCE, {"output": {"number": None}}])),
                          search=catalog, resolve_audio=resolver, lyrics=lyrics)
         chat: dict = {}
 
         first = await agent.run_turn("Сделай Знаешь ли ты Демо джазовой как Demo Jazz", chat)
-        assert first.kind == "reply"  # выбор из двух записей
+        assert first.kind == "reply"
+        assert "Выберите" in first.text
+        assert [item["number"] for item in first.choices] == [1, 2]
+        assert all(item["title"] and "track_id" not in item for item in first.choices)
         assert STATE_KEY in chat
 
         second = await agent.run_turn("2", chat)

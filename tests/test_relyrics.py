@@ -92,3 +92,139 @@ async def test_relyrics_pending_words_do_not_touch_catalog(settings, fake_ace, m
 
         # Каталог исходника остался с оригинальными словами.
         assert (Storage(data_root).get_lyrics("trk-src-ru") or "").startswith("Знаешь ли ты")
+
+
+# --- Ревью P1 (агент-слой): маппинг ID и второй ход после выбора по номеру ---
+
+import io  # noqa: E402
+from typing import Any  # noqa: E402
+
+from pydantic_ai.messages import ModelResponse, ToolCallPart  # noqa: E402
+from pydantic_ai.models.function import FunctionModel  # noqa: E402
+
+from agent import ConversationContext, run_turn  # noqa: E402
+from agent.outputs import AudioRef  # noqa: E402
+from ravix.catalog import local_track_id  # noqa: E402
+from tests.helpers import make_wav  # noqa: E402
+from yandex_music_search import TrackMatch  # noqa: E402
+
+ORIGINAL_TEXT = "Оригинальные слова песни, найденные в Яндекс Музыке."
+MODIFIED_TEXT = "Изменённые слова песни, сохраняющие структуру и рифму."
+
+
+def _decision(payload: dict[str, Any]) -> ModelResponse:
+    return ModelResponse(parts=[ToolCallPart("final_result", payload)])
+
+
+def _model_with_prompts(prompts: list[str], decisions: list[dict[str, Any]]) -> FunctionModel:
+    """Функциональная модель: копит промпты и отдаёт решения по очереди."""
+
+    def reply(messages, info):
+        last = messages[-1]
+        parts = getattr(last, "parts", []) or []
+        text = chr(10).join(str(getattr(p, "content", p)) for p in parts)
+        prompts.append(text)
+        decision = decisions[min(len(prompts), len(decisions)) - 1]
+        return _decision(decision)
+
+    return FunctionModel(reply)
+
+
+def _robust_lyrics(storage, track_id: str) -> str | None:
+    """Тот же контракт, что в адаптере llm.py: внешний и локальный ID."""
+    try:
+        direct = storage.get_lyrics(track_id)
+    except (ValueError, OSError):
+        direct = None
+    return direct or storage.get_lyrics(local_track_id(track_id))
+
+
+@pytest.mark.anyio
+async def test_relyrics_reads_original_by_local_id(tmp_path, anyio_backend):
+    """Ревью P1: lyrics хранятся по локальному ID (ya-demo-1), у агента
+    внешний (demo:1) — второй запрос модели содержит оригинальный текст."""
+    from ravix.storage.files import Storage
+
+    storage = Storage(tmp_path / "data")
+    storage.save_track("ya-demo-1", make_wav(), {"title": "Demo"})
+    storage.save_lyrics("ya-demo-1", ORIGINAL_TEXT)
+
+    prompts: list[str] = []
+    decisions = [
+        {"action": "ready", "operation": "relyrics_by_text", "source_query": "Demo"},
+        {"action": "ready", "operation": "relyrics_by_text", "lyrics": MODIFIED_TEXT},
+    ]
+    model = _model_with_prompts(prompts, decisions)
+
+    def search(query):
+        # Внешний ID из выдачи Я.Музыки — не локальный ID каталога.
+        return [TrackMatch("demo:1", "Demo", None, ("Demo",), None, 100_000)]
+
+    def resolve(track_id, **kwargs):
+        # Импорт сохраняет трек и текст под локальным ID.
+        assert track_id == "demo:1"
+        return AudioRef(audio_id="ya-demo-1", track_id="ya-demo-1",
+                        duration_ms=100_000)
+
+    def lyrics(track_id: str):
+        return _robust_lyrics(storage, track_id)
+
+    context = ConversationContext()
+    result = await run_turn("Замени слова в Demo", context, model=model,
+                            search=search, resolve_audio=resolve, lyrics=lyrics)
+    assert result.kind == "ready", result.message
+    assert result.plan.lyrics == MODIFIED_TEXT
+    # Второй запрос модели получил оригинальный текст, найденный по
+    # локальному ID (ревью P1: без маппинга он был бы пустым).
+    assert "Оригинальный текст песни" in prompts[1]
+    assert len(prompts) == 2
+
+
+@pytest.mark.anyio
+async def test_relyrics_choice_continuation_sends_second_request(tmp_path, anyio_backend):
+    """Ревью P1: после выбора релиза по номеру второй запрос к модели
+    содержит исходную просьбу пользователя и текст выбранного релиза."""
+    from ravix.storage.files import Storage
+
+    storage = Storage(tmp_path / "data")
+    storage.save_track("ya-demo-1", make_wav(), {"title": "Demo One"})
+    storage.save_track("ya-demo-2", make_wav(), {"title": "Demo Two"})
+    storage.save_lyrics("ya-demo-1", ORIGINAL_TEXT)
+    storage.save_lyrics("ya-demo-2", ORIGINAL_TEXT)
+
+    prompts: list[str] = []
+    decisions = [
+        {"action": "ready", "operation": "relyrics_by_text", "source_query": "Demo"},
+        {"action": "ready", "operation": "relyrics_by_text", "lyrics": MODIFIED_TEXT},
+    ]
+    model = _model_with_prompts(prompts, decisions)
+
+    def search(query):
+        return [
+            TrackMatch("demo:1", "Demo One", None, ("Demo",), None, 100_000),
+            TrackMatch("demo:2", "Demo Two", None, ("Demo",), None, 101_000),
+        ]
+
+    def resolve(track_id, **kwargs):
+        local = local_track_id(track_id)
+        return AudioRef(audio_id=local, track_id=local, duration_ms=100_000)
+
+    def lyrics(track_id: str):
+        return _robust_lyrics(storage, track_id)
+
+    context = ConversationContext()
+    first = await run_turn("Замени слова в Demo", context, model=model,
+                           search=search, resolve_audio=resolve, lyrics=lyrics)
+    # Две записи: агент просит выбрать номер, второй запрос ещё не уходил.
+    assert first.kind == "ask"
+    assert len(prompts) == 1
+
+    chosen = await run_turn("1", context, model=model,
+                            search=search, resolve_audio=resolve, lyrics=lyrics)
+    assert chosen.kind == "ready", chosen.message
+    assert chosen.plan.lyrics == MODIFIED_TEXT
+    # Второй запрос содержит исходную просьбу и текст выбранного релиза
+    # (ревью P1: раньше выбор по номеру пропускал второй запрос).
+    assert "Замени слова в Demo" in prompts[1]
+    assert ORIGINAL_TEXT in prompts[1]
+    assert len(prompts) == 2

@@ -221,10 +221,12 @@ function trackMeta(track: MixTrack) {
 }
 
 function TransitionCard({ chatId, data, busy }: { chatId: string; data: MixDraft; busy: boolean }) {
-  const { mixAction } = useChatFlow();
+  const { mixAction, draft } = useChatFlow();
+  const { files } = draft(chatId);
+  const hasFiles = files.length > 0;
   const act = (kind: MixAction['kind'], label: string, index?: number) =>
     mixAction(chatId, { token: data.token, kind, index }, label);
-  const ready = data.slot === null;
+  const ready = data.slot === null && !hasFiles;
   return (
     <div className="msg bot">
       <section className="transition-card" aria-label="Сведение двух треков" aria-busy={busy}>
@@ -232,21 +234,33 @@ function TransitionCard({ chatId, data, busy }: { chatId: string; data: MixDraft
           <button type="button" disabled={busy} onClick={() => act('cancel', 'Отмена')}
             aria-label="Отменить сведение" title="Отменить сведение">×</button>
         </header>
-        {data.tracks.map((track, i) => (
-          <button type="button" key={i} className="transition-track" disabled={busy}
-            onClick={() => track
-              ? act('replace', i === 0 ? 'Заменить первый трек' : 'Заменить второй трек', i)
-              : document.getElementById('chat-audio-input')?.click()}
-            aria-label={(track ? 'Заменить' : 'Прикрепить') + (i ? ' второй трек' : ' первый трек')}>
-            <span className="transition-index">{i + 1}</span>
-            <span><strong>{track?.title || (i ? 'Второй трек' : 'Первый трек')}</strong>
-              <small>{track ? trackMeta(track) : 'Прикрепить аудио'}</small>
-            </span>
-            <span aria-hidden="true">{track ? '↺' : '+'}</span>
-          </button>
-        ))}
-        <p aria-live="polite">{data.hint}</p>
-        {data.options.map((option, i) => (
+        {data.tracks.map((track, i) => {
+          const file = files.length === 2 ? files[i] : data.slot === i ? files[0] : undefined;
+          if (file) {
+            return (
+              <div className="transition-track" key={i}>
+                <span className="transition-index">{i + 1}</span>
+                <span><strong>{file.name}</strong><small>К отправке</small></span>
+                <span aria-hidden="true">✓</span>
+              </div>
+            );
+          }
+          return (
+            <button type="button" key={i} className="transition-track" disabled={busy || hasFiles}
+              onClick={() => track
+                ? act('replace', i === 0 ? 'Заменить первый трек' : 'Заменить второй трек', i)
+                : document.getElementById('chat-audio-input')?.click()}
+              aria-label={(track ? 'Заменить' : 'Прикрепить') + (i ? ' второй трек' : ' первый трек')}>
+              <span className="transition-index">{i + 1}</span>
+              <span><strong>{track?.title || (i ? 'Второй трек' : 'Первый трек')}</strong>
+                <small>{track ? trackMeta(track) : 'Прикрепить аудио'}</small>
+              </span>
+              <span aria-hidden="true">{track ? '↺' : '+'}</span>
+            </button>
+          );
+        })}
+        {!hasFiles && <p aria-live="polite">{data.hint}</p>}
+        {!hasFiles && data.options.map((option, i) => (
           <button type="button" className="transition-track" key={i} disabled={busy}
             onClick={() => act('pick', option.title + ' · ' + trackMeta(option), i)}>
             <span className="transition-index">{i + 1}</span>
@@ -255,7 +269,7 @@ function TransitionCard({ chatId, data, busy }: { chatId: string; data: MixDraft
           </button>
         ))}
         <footer>
-          {data.offer && <>
+          {!hasFiles && data.offer && <>
             <button type="button" disabled={busy} onClick={() => act('cancel', 'Оставить как есть')}>Оставить как есть</button>
             <button type="button" className="transition-submit" disabled={busy}
               onClick={() => act('add', 'Добавить второй трек')}>Добавить второй</button>

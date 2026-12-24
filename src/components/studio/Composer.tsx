@@ -24,6 +24,10 @@ export const Composer = memo(function Composer() {
 
   const chatId = chatStore.getActiveChatId() ?? '';
   const { text, files } = draft(chatId);
+  const mix = chatStore.getChat(chatId)?.context?.mixDraft;
+  // Один трек уже мог прийти в предыдущем сообщении или из плеера.
+  const pairReady = files.length === 2 ||
+    (files.length === 1 && mix?.slot != null && !!mix.tracks[1 - mix.slot]);
 
   const djBusy = !!(chatId && ui.pending[chatId]);
 
@@ -43,7 +47,8 @@ export const Composer = memo(function Composer() {
       <button
         type="button"
         className="attach"
-        title="Добавить аудио или два файла для сведения" disabled={busy || files.length === 2}
+        title={pairReady ? 'Оба трека выбраны' : 'Прикрепить аудио'}
+        disabled={busy || pairReady}
         aria-label="Прикрепить аудио"
         onClick={() => fileInputRef.current?.click()}
       >
@@ -53,7 +58,8 @@ export const Composer = memo(function Composer() {
         id="prompt"
         readOnly={busy && files.length > 0}
         autoComplete="off"
-        placeholder={files.length ? 'Например: соедини с «Ночная линия»' : djBusy ? 'Напишите следующий запрос…' : 'Опишите, какой микс вы хотите…'}
+        placeholder={pairReady ? 'Подпись к трекам' : files.length
+          ? 'Например: соедини с «Ночная линия»' : djBusy ? 'Напишите следующий запрос…' : 'Опишите, какой микс вы хотите…'}
         aria-label="Опишите свой микс"
         value={text}
         onChange={(e) => setDraftText(chatId, e.target.value)}
@@ -99,7 +105,9 @@ export const Composer = memo(function Composer() {
           </button>
         </div>
         ))}
-        <small>{files.length === 2 ? 'Порядок можно изменить перед сведением' : 'Добавьте второй файл для сведения'}</small>
+        <small role="status">{pairReady
+          ? 'Оба трека выбраны. Нажмите «Отправить», чтобы проверить порядок.'
+          : 'Добавьте второй файл для сведения'}</small>
       </div>}
     </form>
   );

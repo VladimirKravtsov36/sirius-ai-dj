@@ -120,6 +120,7 @@ class JobManager:
         payload = self._ace.build_cover_payload(
             src_audio_path=str(src_copy), reference_audio_path=str(ref_copy),
             prompt=plan["prompt"], lyrics=lyrics, vocal_language=vocal_language,
+            operation=plan.get("operation", "cover"),
         )
         job.recipe["release"] = payload
         self._spawn(job, payload)

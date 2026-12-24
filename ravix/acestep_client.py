@@ -33,6 +33,21 @@ COVER_PRESET: dict = {
     "audio_format": "wav",
 }
 
+# Режим замены только слов песни (relyrics_by_text): cover-nofsq с силой 0.7.
+# Сырые латенты source (без FSQ-квантования) держат мелодию и аранжировку
+# неизменной, модель подхватывает новый текст поверх. Остальные поля — как в
+# COVER_PRESET; остальные операции идут стандартным cover-пресетом.
+RELYRICS_PRESET: dict = {
+    **COVER_PRESET,
+    "task_type": "cover-nofsq",
+    "audio_cover_strength": 0.7,
+}
+
+# Операция агента (plan["operation"]) → пресет генерации.
+OPERATION_PRESETS: dict = {
+    "relyrics_by_text": RELYRICS_PRESET,
+}
+
 
 class AceStepError(Exception):
     """Ошибка ACE-Step; `kind` для рецепта и событий чата.
@@ -82,10 +97,18 @@ class AceStepClient:
         prompt: str,
         lyrics: str,
         vocal_language: str,
+        operation: str = "cover",
     ) -> dict:
-        """Полный запрос к /release_task: пресет блока 05 + данные кавера."""
+        """Полный запрос к /release_task: пресет по операции + данные кавера.
+
+        `operation` — операция из плана агента (plan["operation"]).
+        relyrics_by_text идёт через RELYRICS_PRESET (cover-nofsq, 0.7):
+        музыка source не меняется, заменяются только слова. Остальные
+        операции — стандартный COVER_PRESET.
+        """
+        preset = OPERATION_PRESETS.get(operation, COVER_PRESET)
         return {
-            **COVER_PRESET,
+            **preset,
             "src_audio_path": src_audio_path,
             "reference_audio_path": reference_audio_path,
             "prompt": prompt,

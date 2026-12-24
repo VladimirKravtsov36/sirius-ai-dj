@@ -1,7 +1,7 @@
 /** Три направления сервиса — по пластинке на каждое. */
 const MODES = [
   {
-    label: 'Создание ремиксов',
+    label: 'Создание машапов и ремиксов',
     text: 'Объединяй треки и жанры, меняй темп и звучание — микс соберётся по одному описанию.',
   },
   {
@@ -128,7 +128,7 @@ export const FeaturesSection = memo(function FeaturesSection() {
         </div>
         </div>
         <div className="ravix-modes">
-          <div className="ravix-info-kicker">ЧТО МОЖНО УЖЕ СЕГОДНЯ</div>
+          <div className="ravix-info-kicker">ВОЗМОЖНОСТИ</div>
           <h2>Что можно уже сегодня</h2>
           <div className="ravix-modes-grid">
             {MODES.map((mode) => (

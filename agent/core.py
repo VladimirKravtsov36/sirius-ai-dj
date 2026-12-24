@@ -263,18 +263,9 @@ async def _handle_choice(
 
 def _choice_ask(pending: PendingChoice) -> TurnResult:
     """Явно сказать, что подходящей записи нет, и показать список для ручного выбора."""
-    if pending.role == "reference":
-        noun = "записи"
-        role = " для роли «образец»"
-    else:
-        noun = "песни"
-        role = ""
-    if pending.selection_failed:
-        head = f"Не смог автоматически выбрать подходящую {noun}{role} по запросу «{pending.query}»."
-    else:
-        head = f"Не нашёл подходящей {noun}{role} по запросу «{pending.query}»."
+    role = "второго трека" if pending.role == "reference" else "песни"
     return _ask(
-        f"{head} Вот что нашлось по запросу:",
+        f"Выберите версию {role} «{pending.query}».",
         ask_kind=AskKind.TRACK_CHOICE,
         options=pending.options,
     )
@@ -325,26 +316,18 @@ async def _prepare_tracks(
         if not options and not cover_reference:
             return _ask(f"По запросу «{query}» ничего не найдено. Уточните название или исполнителя.")
 
-        selection_failed = False
-        if len(options) > 1:
-            outcome = await select_track(
-                model, message=request, role=role, query=query,
-                options=options, timeout=model_timeout,
-            )
-            selection_failed = outcome.failed
-            if cover_reference and outcome.number is None and not outcome.failed:
-                return _ask("Не нашёл подходящий образец. Уточните стиль или назовите другую песню.",
-                            ask_kind=AskKind.AUDIO_UNAVAILABLE)
-            if outcome.number is not None:
-                index = outcome.number - 1
-                if cover_reference:
-                    # Сохраняем запасные варианты и исходный порядок выдачи в кеше.
-                    options = options.copy()
-                    options.insert(0, options.pop(index))
-                else:
-                    options = [options[index]]
-
         if cover_reference:
+            if len(options) > 1:
+                outcome = await select_track(
+                    model, message=request, role=role, query=query,
+                    options=options, timeout=model_timeout,
+                )
+                if outcome.number is None and not outcome.failed:
+                    return _ask("Не нашёл подходящий образец. Уточните стиль или назовите другую песню.",
+                                ask_kind=AskKind.AUDIO_UNAVAILABLE)
+                if outcome.number is not None:
+                    options = options.copy()
+                    options.insert(0, options.pop(outcome.number - 1))
             deps.reference_candidates = options
             continue
 
@@ -356,7 +339,6 @@ async def _prepare_tracks(
                     options=[ChoiceOption.model_validate(option.model_dump()) for option in options],
                     draft=decision.model_dump(mode="json"),
                     request=request,
-                    selection_failed=selection_failed,
                 )
             )
             continue

@@ -10,6 +10,9 @@ import { apiUrl } from './config';
 
 /** Событие в истории чата ravix (user / assistant / cover). */
 export interface RavixEvent {
+  choices?: { number: number; title: string; artists: string[]; release: string | null; durationSec: number | null }[];
+  source?: string;
+  durationSec?: number;
   type?: string;
   text?: string;
   status?: string;
@@ -90,7 +93,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       credentials: 'same-origin',
       ...init,
       headers: {
-        'Content-Type': 'application/json',
+        ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
         // Cookie браузер может не хранить (iframe-предпросмотр, приватность) —
         // дублируем вход токеном сессии, выданным при /login.
         ...sessionHeaders(),
@@ -195,4 +198,11 @@ export function isRavixMode(): Promise<boolean> {
       .catch(() => false);
   }
   return modeProbe;
+}
+
+export function sendAudio(chatId: string, files: File[], message: string): Promise<RavixChatView> {
+  const form = new FormData();
+  for (const file of files) form.append('files', file);
+  form.append('message', message);
+  return request('/chats/' + encodeURIComponent(chatId) + '/audio', { method: 'POST', body: form });
 }

@@ -54,7 +54,7 @@ export const ChatMessages = memo(function ChatMessages() {
         </div>
       </div>
       {chat?.messages.map((message) => (
-        <MessageRow key={message.id} message={message} />
+        <MessageRow key={message.id} message={message} latest={chat.messages[chat.messages.length - 1] === message} />
       ))}
       {stage && <DJStatusBubble stage={stage} />}
     </div>
@@ -66,28 +66,28 @@ const DJStatusBubble = memo(function DJStatusBubble({ stage }: { stage: DJStage 
   return (
     <div className="msg bot">
       <div className="bubble">
-        <span className="dj-status">
+        <span className="dj-status" role="status">
           <span className="dj-status-dots" aria-hidden="true">
             <i />
             <i />
             <i />
           </span>
-          {stage === 'thinking' ? 'Думаю…' : 'Ищу треки…'}
+          {{ thinking: 'Обдумываю запрос…', mixing: 'Ищу треки…', rendering: 'Создаю новую версию…', uploading: 'Обрабатываю аудио…' }[stage]}
         </span>
       </div>
     </div>
   );
 });
 
-const MessageRow = memo(function MessageRow({ message }: { message: ChatMessage }) {
+const MessageRow = memo(function MessageRow({ message, latest }: { message: ChatMessage; latest: boolean }) {
   const isBot = message.role === 'bot';
   return (
     <div className={`msg ${isBot ? 'bot' : 'user'}`}>
       <div className="bubble">
-        <span className="bubble-text">{message.text}</span>
+        {!message.mixId && <span className="bubble-text">{message.text}</span>}
         {message.audio && <AudioCard audio={message.audio} msgId={message.id} />}
         {isBot && message.mixId && <MixChip mixId={message.mixId} />}
-        {isBot && message.songs && <SongList songs={message.songs} />}
+        {isBot && message.songs && (latest || !message.songs[0]?.choiceNumber) && <SongList songs={message.songs} />}
       </div>
     </div>
   );
@@ -95,44 +95,54 @@ const MessageRow = memo(function MessageRow({ message }: { message: ChatMessage 
 
 /** Микс в ответе диджея: клик ставит его в общий плеер. */
 const MixChip = memo(function MixChip({ mixId }: { mixId: string }) {
-  const { playing, currentMix, playMixFromChat } = usePlayerCore();
+  const { playing, currentMix, togglePlayMix, downloadMix } = usePlayerCore();
+  const ui = useUI();
+  useChatState();
   const mix = chatStore.getMix(mixId);
   if (!mix) return null;
   const isPlaying = playing && currentMix?.id === mix.id;
+  const version = chatStore.listMixes().filter(m => m.chatId === mix.chatId && m.audioUrl)
+    .findIndex(m => m.id === mix.id) + 1;
   return (
-    <button
-      type="button"
-      className={`mix-chip${isPlaying ? ' playing' : ''}`}
-      title={`Слушать «${mix.name}»`}
-      onClick={() => playMixFromChat(mix)}
-    >
-      ♫ {mix.name}
-    </button>
+    <div className="chat-track">
+      <button type="button" className="chat-track-main" onClick={() => togglePlayMix(mix)}
+        aria-label={(isPlaying ? 'Пауза: ' : 'Слушать: ') + mix.name}>
+        <span className="chat-play" aria-hidden="true">{isPlaying ? 'Ⅱ' : '▶'}</span>
+        <span className="chat-track-info">
+          <strong>{mix.name}</strong>
+          <small>{version > 0 && 'Версия ' + version + ' · '}{formatDuration(mix.durationSec) || mix.source}</small>
+        </span>
+      </button>
+      <button type="button" className="track-save" aria-pressed={mix.saved}
+        title={mix.saved ? 'Убрать из коллекции' : 'Сохранить в коллекцию'}
+        aria-label={mix.saved ? 'Убрать из коллекции' : 'Сохранить в коллекцию'}
+        onClick={() => {
+          chatStore.setMixSaved(mix.id, !mix.saved);
+          ui.notify(mix.saved ? 'Убрано из коллекции' : 'Сохранено в коллекцию');
+        }}>{mix.saved ? '♥' : '♡'}</button>
+      {mix.audioUrl && <button type="button" title="Скачать" aria-label="Скачать" onClick={() => downloadMix(mix)}>↓</button>}
+    </div>
   );
 });
 
 /** Список рекомендованных песен. После выбора удаляется из сообщения навсегда. */
 const SongList = memo(function SongList({ songs }: { songs: Song[] }) {
   const { pickSong } = useChatFlow();
+  const ui = useUI();
   return (
-    <div className="song-list" role="list" aria-label="Предложенные песни">
+    <div className="song-list" role="group" aria-label="Предложенные песни">
       {songs.map((song, i) => {
-        const meta = [
-          song.artists.length ? 'Исполнитель: ' + song.artists.join(', ') : null,
-          song.release ? 'Релиз: ' + song.release : null,
-          formatDuration(song.durationSec) ? 'Длительность: ' + formatDuration(song.durationSec) : null,
-        ]
-          .filter(Boolean)
-          .join('  ·  ');
+        const meta = [song.artists.join(', '), song.release, formatDuration(song.durationSec)]
+          .filter(Boolean).join(' · ');
         return (
           <button
             key={song.id}
             type="button"
             className="song-row"
-            role="listitem"
+            disabled={!!ui.pending[chatStore.getActiveChatId() ?? ""]}
             onClick={() => pickSong(song)}
           >
-            <span className="song-num">{i + 1}</span>
+            <span className="song-num">{song.choiceNumber ?? i + 1}</span>
             <span className="song-body">
               <span className="song-title">{song.title}</span>
               <span className="song-meta">{meta}</span>

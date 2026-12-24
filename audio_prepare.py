@@ -50,6 +50,7 @@ def _decode_to_wav(
     ffmpeg: str,
     sample_rate: int,
     channels: int,
+    max_duration_ms: int | None = None,
 ) -> None:
     command = [
         ffmpeg,
@@ -59,8 +60,11 @@ def _decode_to_wav(
         "error",
         "-xerror",
         "-nostats",
+        "-protocol_whitelist", "file",
+        "-format_whitelist", "wav,mp3,ogg,mov,flac,aac,matroska,webm,aiff,asf",
         "-i",
         str(source),
+        *(["-t", str(max_duration_ms / 1000 + 1)] if max_duration_ms else []),
         "-map",
         "0:a:0",
         "-vn",
@@ -191,6 +195,7 @@ def prepare_audio(
             source,
             temporary_path,
             ffmpeg=ffmpeg,
+            max_duration_ms=max_duration_ms,
             sample_rate=sample_rate,
             channels=channels,
         )

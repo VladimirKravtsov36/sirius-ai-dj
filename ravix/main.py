@@ -8,6 +8,7 @@ ACESTEP_URL (127.0.0.1:18002), ACESTEP_API_KEY (необязателен: наш
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -19,6 +20,10 @@ from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
+from starlette.datastructures import UploadFile
+
+from audio_prepare import AudioPrepareError, FFmpegUnavailableError
+from .attachments import FILE_LIMIT, prepare_attachments
 from fastapi.responses import (HTMLResponse, JSONResponse, PlainTextResponse,
                                Response, FileResponse)
 from fastapi.staticfiles import StaticFiles
@@ -249,6 +254,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return job.public_view()
 
     # --- ход диалога ------------------------------------------------------
+    audio_slots = asyncio.Semaphore(2)
+
+    @app.post("/chats/{chat_id}/audio")
+    async def attach_audio(chat_id: str, request: Request) -> dict[str, Any]:
+        sid = require_sid(request)
+        _own_chat(sid, chat_id)
+        size = request.headers.get("content-length", "")
+        if not size.isdecimal() or int(size) > 2 * FILE_LIMIT + 65536:
+            raise HTTPException(413, "Прикрепите до двух записей по 40 МБ.")
+        async with audio_slots, request.form(max_files=2, max_fields=1) as form:
+            files = form.getlist("files")
+            if not 1 <= len(files) <= 2 or not all(isinstance(f, UploadFile) for f in files):
+                raise HTTPException(422, "Прикрепите одну запись или две для сведения.")
+            if any(not f.size or f.size > FILE_LIMIT for f in files):
+                raise HTTPException(413, "Каждая запись должна быть от 1 байта до 40 МБ.")
+            names = [Path(f.filename or "Аудио").stem[:100] for f in files]
+            message = str(form.get("message") or "").strip()[:1000]
+            try:
+                wav_bytes, duration = await asyncio.to_thread(prepare_attachments, files)
+            except FFmpegUnavailableError as error:
+                raise HTTPException(503, "На сервере недоступен FFmpeg.") from error
+            except AudioPrepareError as error:
+                raise HTTPException(422, "Не удалось обработать запись. Проверьте формат и длительность до 10 минут.") from error
+
+        # После обработки перечитываем чат: за это время могла завершиться другая задача.
+        chat = _own_chat(sid, chat_id)
+        audio_id = new_id("mix" if len(files) == 2 else "upload")
+        title = " → ".join(names)
+        storage.save_generation(audio_id, {"sid": sid, "chat_id": chat_id, "status": "done",
+                                           "operation": "mix_tracks" if len(files) == 2 else "upload"})
+        storage.attach_generation_audio(audio_id, wav_bytes)
+        _append(chat, {"type": "user", "text": message or title, "attachment": True})
+        _append(chat, {"type": "cover", "status": "done", "job_id": audio_id,
+                       "title": title, "result_audio_id": audio_id, "durationSec": duration / 1000,
+                       "source": "Сведение" if len(files) == 2 else "Загруженное аудио"})
+        storage.save_chat(sid, chat_id, chat)
+        return _view(chat)
+
     @app.post("/turns")
     async def turns(request: Request) -> dict[str, Any]:
         sid = require_sid(request)
@@ -343,7 +386,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         reply: AgentReply = await agent.run_turn(message, chat)
         _append(chat, {"type": "user", "text": message})
         if reply.kind != "cover_plan" or reply.plan is None:
-            _append(chat, {"type": "assistant", "text": reply.text or ""})
+            event = {"type": "assistant", "text": reply.text or ""}
+            if reply.choices:
+                event["choices"] = list(reply.choices)
+            _append(chat, event)
             storage.save_chat(sid, chat["id"], chat)
             return _view(chat)
         plan = _with_reference_fallback({
@@ -413,7 +459,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(422, f"Аудио версии недоступно: {edit_audio_id}")
             src_path = edit_path
             plan = {**plan, "edit_version_audio_id": edit_audio_id}
-        _append(chat, {"type": "assistant", "text": "Создаю новую версию трека…"})
         job = jobs.submit(
             sid=sid, chat_id=chat["id"], plan=plan,
             lyrics=lyrics,

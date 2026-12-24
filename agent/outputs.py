@@ -190,7 +190,6 @@ class PendingChoice(BaseModel):
     options: list[ChoiceOption]
     draft: dict[str, Any]
     request: str | None = None
-    selection_failed: bool = False
     cached_reference: list[TrackOption] | None = None
 
 

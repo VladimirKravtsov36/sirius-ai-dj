@@ -38,10 +38,7 @@ PROMPT_LIMIT = 512  # тот же контракт, что у заглушки (
 STATE_KEY = "agent_state"  # ключ словаря чата с состоянием ConversationContext
 REFERENCE_PICKS = 5  # сколько кандидатов пробуем при автоподборе образца
 
-MIX_NOT_IN_MVP = (
-    "Сведение двух треков пока не входит в MVP. Могу сделать кавер: назовите "
-    "исходник, образец звучания и как должна звучать новая версия."
-)
+MIX_NOT_IN_MVP = "Для сведения прикрепите скрепкой два своих аудиофайла в нужном порядке."
 REFERENCE_REQUIRED = (
     "Нужен образец звучания: назовите трек-референс или выберите один из "
     "найденных — без него кавер не запускаю."
@@ -165,7 +162,6 @@ def _cover_plan_reply(plan, reference_id: str | None) -> AgentReply:
     )
 
 
-TRACK_CHOICE_HINT = "Введите номер подходящей песни. Если её нет — введите новый запрос."
 
 
 def _text_reply(result: TurnResult) -> AgentReply:
@@ -174,10 +170,16 @@ def _text_reply(result: TurnResult) -> AgentReply:
             and result.plan.operation is Operation.MIX_TRACKS:
         return AgentReply(kind="reply", text=MIX_NOT_IN_MVP)
     text = result.message or ""
+    if result.ask_kind is AskKind.TRACK_CHOICE and result.options:
+        choices = tuple({
+            "number": item.number,
+            "title": f"{item.title} ({item.version})" if item.version else item.title or item.label,
+            "artists": list(item.artists),
+            "release": item.release,
+            "durationSec": item.duration_ms / 1000 if item.duration_ms else None,
+        } for item in result.options)
+        return AgentReply(kind="reply", text=text, choices=choices)
     if result.kind == "ask" and result.options:
         lines = [f"{option.number}. {option.label}" for option in result.options]
-        parts = [text, *lines]
-        if result.ask_kind is AskKind.TRACK_CHOICE:
-            parts.append(TRACK_CHOICE_HINT)
-        text = "\n".join(parts)
+        text = "\n".join([text, *lines])
     return AgentReply(kind="reply", text=text)

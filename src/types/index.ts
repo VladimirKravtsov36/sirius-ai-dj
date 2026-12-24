@@ -4,6 +4,7 @@ export type ChatRole = 'user' | 'bot';
 
 /** Песня из каталога рекомендаций. */
 export interface Song {
+  choiceNumber?: number;
   id: string;
   title: string;
   artists: string[];
@@ -70,7 +71,7 @@ export interface AppState {
 }
 
 /** Этап подготовки ответа диджеем. */
-export type DJStage = 'thinking' | 'mixing';
+export type DJStage = 'thinking' | 'mixing' | 'rendering' | 'uploading';
 
 /** Раздел приложения. */
 export type ViewName = 'about' | 'studio' | 'collection';

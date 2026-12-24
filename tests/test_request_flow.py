@@ -19,7 +19,7 @@ def model_reply(decision, calls):
 
 
 class RequestFlowTests(unittest.IsolatedAsyncioTestCase):
-    async def test_selector_timeout_allows_manual_choice_without_another_model_call(self):
+    async def test_manual_choice_needs_no_selector_or_second_model_call(self):
         context = ConversationContext()
         catalog = FakeCatalog({"Demo": [
             track("a:1", "Demo", ("A",), "Live"),
@@ -36,16 +36,15 @@ class RequestFlowTests(unittest.IsolatedAsyncioTestCase):
 
         model = FunctionModel(reply)
         first = await run_turn("Найди Demo", context, model=model, search=catalog, model_timeout=0.5)
-        self.assertIn("Не смог автоматически выбрать", first.message)
+        self.assertEqual(first.ask_kind, AskKind.TRACK_CHOICE)
         picked = await run_turn("вариант 2", context, model=model, search=catalog)
         self.assertEqual(picked.track.track_id, "a:2")
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 1)
         self.assertEqual(catalog.calls, ["Demo"])
 
     async def test_search_only_returns_the_chosen_release_without_resolving_audio(self):
         scripted = ScriptedModel([
             {"output": {"action": "ready", "operation": "search", "source_query": "Du hast"}},
-            {"output": {"number": 2}},
         ])
         model = FunctionModel(scripted)
         context = ConversationContext()
@@ -60,12 +59,14 @@ class RequestFlowTests(unittest.IsolatedAsyncioTestCase):
         def resolve(*args, **kwargs):
             self.fail("Search-only must not resolve audio.")
 
-        chosen = await run_turn("Найди Du hast", context, model=model, search=search, resolve_audio=resolve)
+        asked = await run_turn("Найди Du hast", context, model=model, search=search, resolve_audio=resolve)
+        self.assertEqual(asked.ask_kind, AskKind.TRACK_CHOICE)
+        chosen = await run_turn("2", context, model=model, search=search, resolve_audio=resolve)
         self.assertEqual(chosen.kind, "ready")
         self.assertEqual(chosen.track.track_id, "demo:2")
         self.assertIn("Demo — Du hast (Live) | Single | 1:41", chosen.message)
         self.assertIsNone(chosen.plan)
-        self.assertEqual(scripted.calls, 2)
+        self.assertEqual(scripted.calls, 1)
 
     async def test_invalid_selection_keeps_options_until_new_query(self):
         context = ConversationContext()
@@ -75,13 +76,11 @@ class RequestFlowTests(unittest.IsolatedAsyncioTestCase):
         })
         scripted = ScriptedModel([
             {"output": {"action": "ready", "operation": "search", "source_query": "Demo"}},
-            {"output": {"number": 3}},
             {"output": {"action": "ready", "operation": "search", "source_query": "Other"}},
         ])
         model = FunctionModel(scripted)
         first = await run_turn("Найди Demo", context, model=model, search=catalog)
         self.assertEqual(first.ask_kind, AskKind.TRACK_CHOICE)
-        self.assertIn("Не смог автоматически выбрать", first.message)
         again = await run_turn("9", context, model=model, search=catalog)
         self.assertEqual(again.options, first.options)
         self.assertIn("№9", again.message)
@@ -89,7 +88,7 @@ class RequestFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.track.track_id, "b:1")
         self.assertFalse(context.pending_choices)
         self.assertEqual(catalog.calls, ["Demo", "Other"])
-        self.assertEqual(scripted.calls, 3)
+        self.assertEqual(scripted.calls, 2)
 
     async def test_short_scope_followup_reuses_audio_and_updates_whole_song_plan(self):
         calls = []

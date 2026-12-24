@@ -223,8 +223,9 @@ class TestStatePersistence:
 
         first = await agent.run_turn("Сделай Знаешь ли ты Демо джазовой как Demo Jazz", chat)
         assert first.kind == "reply"
-        assert "Не нашёл подходящей песни" in first.text
-        assert first.text.index("\n1. ") < first.text.index("\n2. ") < first.text.index("\nВведите номер")
+        assert "Выберите" in first.text
+        assert [item["number"] for item in first.choices] == [1, 2]
+        assert all(item["title"] and "track_id" not in item for item in first.choices)
         assert STATE_KEY in chat
 
         second = await agent.run_turn("2", chat)

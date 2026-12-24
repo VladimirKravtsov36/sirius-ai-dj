@@ -408,6 +408,10 @@ async def _apply_decision(
     decision: AgentDecision,
     context: ConversationContext,
     deps: AgentDeps,
+    *,
+    model: Model | None = None,
+    model_timeout: float | None = None,
+    message: str = "",
 ) -> TurnResult:
     if decision.action == "ask":
         options = [ChoiceOption(number=number, label=label) for number, label in enumerate(decision.ask_options, start=1)]
@@ -452,6 +456,47 @@ async def _apply_decision(
             return _error(f"Не удалось собрать план: {error.errors()[0]['msg'] if error.errors() else 'неверные параметры'}.")
         context.pending_plan = None
         context.last_edit = None
+        return TurnResult(kind="ready", message=f"План готов: {_plan_text(plan)}", plan=plan)
+
+    if decision.operation is Operation.RELYRICS_BY_TEXT:
+        # Замена только слов: новый текст из решения агента. Если слов нет —
+        # берём оригинальный текст из Я.Музыки и даём модели второй ход:
+        # она меняет слова по запросу пользователя, сохраняя структуру
+        # строк, рифму, слог и длину (ревью: придумывать надо от оригинала).
+        original = _lyrics_for(source, deps)
+        new_words = (decision.lyrics or "").strip()
+        if not new_words and original and model is not None:
+            prompt = (
+                f"{message}\n\n"
+                f"Оригинальный текст песни (найден в Яндекс Музыке):\n{original}\n\n"
+                "Замени слова этого текста по запросу пользователя, сохранив структуру "
+                "строк, рифму, слог и примерную длину строк. Верни action=ready, "
+                "operation=relyrics_by_text и поле lyrics с новым текстом целиком."
+            )
+            second = await _request_decision(model, prompt, deps, model_timeout,
+                                             use_music_tools=False)
+            if isinstance(second, AgentDecision) and (second.lyrics or "").strip():
+                decision = second
+                new_words = (decision.lyrics or "").strip()
+        if not new_words:
+            return _ask("Пришлите новые слова песни сообщением — заменю их, "
+                        "не трогая музыку.")
+        duration_s = _duration_seconds(source)
+        if duration_s is None:
+            return _error("Не удалось определить длительность записи для правки.")
+        language = normalize_language(decision.vocal_language, new_words)
+        try:
+            plan = EditPlan(
+                operation=decision.operation,
+                source_id=source.audio_id,
+                lyrics=new_words,
+                vocal_language=language,
+                duration_s=duration_s,
+            )
+        except ValidationError as error:
+            return _error(f"Не удалось собрать план: {error.errors()[0]['msg'] if error.errors() else 'неверные параметры'}.")
+        context.pending_plan = None
+        context.last_edit = decision.model_copy(update={"source_query": source.query})
         return TurnResult(kind="ready", message=f"План готов: {_plan_text(plan)}", plan=plan)
 
     lyrics = _lyrics_for(source, deps)  # текста может не быть: ACE-Step делает cover и без него
@@ -567,7 +612,10 @@ async def run_turn(
             elif incomplete and fallback_model is not None:
                 response = _error("Модель вернула неполный план.", reason="model_response_error")
             else:
-                result = await _apply_decision(response, context, deps)
+                result = await _apply_decision(response, context, deps,
+                                               model=candidate,
+                                               model_timeout=model_timeout,
+                                               message=message)
                 break
         result = response
         if result.reason == "track_search_error" or index + 1 == len(models):

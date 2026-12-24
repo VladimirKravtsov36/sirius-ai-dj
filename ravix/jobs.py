@@ -79,14 +79,19 @@ class JobManager:
         """Одна GPU — одна задача; очередь нет, занятость → 409."""
         return any(job.status == "running" for job in self._jobs.values())
 
-    def prepare_job_dir(self, job_id: str, src_path: Path, reference_path: Path) -> tuple[Path, Path]:
-        """Копии для генератора: /tmp/ravix-{job_id}/{source,reference}.wav."""
+    def prepare_job_dir(self, job_id: str, src_path: Path,
+                        reference_path: Path | None = None) -> tuple[Path, Path]:
+        """Копии для генератора: /tmp/ravix-{job_id}/{source,reference}.wav.
+
+        В relyrics референса нет: reference.wav дублирует source, чтобы
+        структура файлов задания оставалась прежней; в payload он не попадает.
+        """
         job_dir = self._tmp_root / f"ravix-{job_id}"
         job_dir.mkdir(parents=True, exist_ok=True)
         src_copy = job_dir / "source.wav"
         ref_copy = job_dir / "reference.wav"
         shutil.copyfile(src_path, src_copy)
-        shutil.copyfile(reference_path, ref_copy)
+        shutil.copyfile(reference_path or src_path, ref_copy)
         return src_copy, ref_copy
 
     def drop_job_dir(self, job_id: str) -> None:
@@ -95,7 +100,7 @@ class JobManager:
     # --- запуск -----------------------------------------------------------
     def submit(self, *, sid: str, chat_id: str, plan: dict[str, Any],
                lyrics: str, vocal_language: str,
-               src_path: Path, ref_path: Path) -> Job:
+               src_path: Path, ref_path: Path | None = None) -> Job:
         if self.busy():
             raise RuntimeError("submit при занятой GPU")
         job_id = uuid.uuid4().hex[:12]
@@ -118,8 +123,10 @@ class JobManager:
         # Полный запрос сохраняем в recipe: ID, роли, промпт, seed и настройки
         # версии должны восстанавливаться для повтора (блок 04 доски).
         payload = self._ace.build_cover_payload(
-            src_audio_path=str(src_copy), reference_audio_path=str(ref_copy),
+            src_audio_path=str(src_copy),
+            reference_audio_path=str(ref_copy) if ref_path is not None else None,
             prompt=plan["prompt"], lyrics=lyrics, vocal_language=vocal_language,
+            operation=plan.get("operation", "cover"),
         )
         job.recipe["release"] = payload
         self._spawn(job, payload)
@@ -138,7 +145,11 @@ class JobManager:
         src_copy, ref_copy = self.prepare_job_dir(job.job_id, src_path, ref_path)
         payload = dict(job.recipe.get("release") or {})
         payload["src_audio_path"] = str(src_copy)
-        payload["reference_audio_path"] = str(ref_copy)
+        if ref_path is not None:
+            payload["reference_audio_path"] = str(ref_copy)
+        else:
+            # relyrics: референса нет — поле уходит из payload совсем.
+            payload.pop("reference_audio_path", None)
         job.recipe["release"] = payload
         self._spawn(job, payload)
 

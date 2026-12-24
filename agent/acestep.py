@@ -33,6 +33,7 @@ DEFAULT_TIMEOUT_S = 600.0
 DEFAULT_SAMPLE_RATE = 44_100
 STRENGTH_WITHOUT_REFERENCE = 0.45
 STRENGTH_WITH_REFERENCE = 0.3
+RELYRICS_STRENGTH = 0.7  # замена слов: cover-nofsq держит музыку source
 MIN_SILENCE_RMS = 1e-4
 DURATION_TOLERANCE_S = 2.0
 
@@ -145,9 +146,10 @@ def build_cover_request(
 ) -> dict[str, Any]:
     """Собрать ровно то тело запроса, что описано в разделе 0.1."""
     if not (isinstance(plan.operation, Operation) and plan.operation.is_cover):
-        raise ValueError("ACE-Step принимает только cover-план (restyle_by_text/restyle_by_reference).")
-    if not plan.caption or len(plan.caption) > CAPTION_LIMIT:
-        raise ValueError(f"caption обязателен и не длиннее {CAPTION_LIMIT} знаков.")
+        raise ValueError("ACE-Step принимает только cover-план (restyle/relyrics).")
+    if plan.operation is not Operation.RELYRICS_BY_TEXT:
+        if not plan.caption or len(plan.caption) > CAPTION_LIMIT:
+            raise ValueError(f"caption обязателен и не длиннее {CAPTION_LIMIT} знаков.")
     if not plan.vocal_language:
         raise ValueError("vocal_language обязателен.")
     if plan.duration_s is None or plan.duration_s <= 0:
@@ -156,8 +158,11 @@ def build_cover_request(
         raise ValueError("Нужен WAV исходной песни.")
     if plan.operation is Operation.RESTYLE_BY_REFERENCE and not reference_wav:
         raise ValueError("restyle_by_reference требует WAV образца.")
-    if plan.operation is Operation.RESTYLE_BY_TEXT and reference_wav is not None:
-        raise ValueError("restyle_by_text не передаёт образец.")
+    if plan.operation in (Operation.RESTYLE_BY_TEXT, Operation.RELYRICS_BY_TEXT) \
+            and reference_wav is not None:
+        raise ValueError(f"{plan.operation.value} не передаёт образец.")
+    if plan.operation is Operation.RELYRICS_BY_TEXT and not (plan.lyrics or "").strip():
+        raise ValueError("relyrics_by_text требует новый текст песни.")
 
     audio_parts = [_audio_part(source_wav)]
     if reference_wav is not None:
@@ -178,12 +183,22 @@ def preview_cover_request(plan: EditPlan) -> dict[str, Any]:
 
 def _cover_request(plan: EditPlan, audio_parts: list[dict[str, Any]]) -> dict[str, Any]:
     lyrics = clean_lyrics(plan.lyrics)
-    content = [{"type": "text", "text": f"<prompt>{plan.caption}</prompt>"}, *audio_parts]
-    request: dict[str, Any] = {
-        "task_type": "cover",
-        "audio_cover_strength": (
-            STRENGTH_WITH_REFERENCE if len(audio_parts) == 2 else STRENGTH_WITHOUT_REFERENCE
-        ),
+    if plan.operation is Operation.RELYRICS_BY_TEXT:
+        # Замена только слов: cover-nofsq, музыка source не меняется.
+        content = [{"type": "text", "text": f"<prompt>{plan.caption or ''}</prompt>"}, *audio_parts]
+        request: dict[str, Any] = {
+            "task_type": "cover-nofsq",
+            "audio_cover_strength": RELYRICS_STRENGTH,
+        }
+    else:
+        content = [{"type": "text", "text": f"<prompt>{plan.caption}</prompt>"}, *audio_parts]
+        request: dict[str, Any] = {
+            "task_type": "cover",
+            "audio_cover_strength": (
+                STRENGTH_WITH_REFERENCE if len(audio_parts) == 2 else STRENGTH_WITHOUT_REFERENCE
+            ),
+        }
+    request.update({
         "batch_size": 1,
         "seed": 42,
         "use_cot_caption": False,
@@ -194,7 +209,7 @@ def _cover_request(plan: EditPlan, audio_parts: list[dict[str, Any]]) -> dict[st
             "format": "wav",
         },
         "messages": [{"role": "user", "content": content}],
-    }
+    })
     if lyrics is not None:
         request["lyrics"] = lyrics
     return request

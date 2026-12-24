@@ -454,6 +454,30 @@ async def _apply_decision(
         context.last_edit = None
         return TurnResult(kind="ready", message=f"План готов: {_plan_text(plan)}", plan=plan)
 
+    if decision.operation is Operation.RELYRICS_BY_TEXT:
+        # Замена только слов: берём новый текст из решения агента (слова из
+        # реплики пользователя или придуманные по промпту), каталог не читаем.
+        if not (decision.lyrics or "").strip():
+            return _ask("Пришлите новые слова песни сообщением — заменю их, "
+                        "не трогая музыку.")
+        duration_s = _duration_seconds(source)
+        if duration_s is None:
+            return _error("Не удалось определить длительность записи для правки.")
+        language = normalize_language(decision.vocal_language, decision.lyrics)
+        try:
+            plan = EditPlan(
+                operation=decision.operation,
+                source_id=source.audio_id,
+                lyrics=decision.lyrics,
+                vocal_language=language,
+                duration_s=duration_s,
+            )
+        except ValidationError as error:
+            return _error(f"Не удалось собрать план: {error.errors()[0]['msg'] if error.errors() else 'неверные параметры'}.")
+        context.pending_plan = None
+        context.last_edit = decision.model_copy(update={"source_query": source.query})
+        return TurnResult(kind="ready", message=f"План готов: {_plan_text(plan)}", plan=plan)
+
     lyrics = _lyrics_for(source, deps)  # текста может не быть: ACE-Step делает cover и без него
 
     duration_s = _duration_seconds(source)

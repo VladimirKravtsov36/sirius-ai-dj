@@ -298,6 +298,10 @@ export interface ChatStore {
   }): Mix;
   getMix(id: string): Mix | null;
   listMixes(): Mix[];
+  /** Сохраняет настоящую длительность аудио микса (секунды). */
+  setMixDuration(id: string, durationSec: number): boolean;
+  /** Обновляет название микса (например, на название исходной песни). */
+  setMixName(id: string, name: string): boolean;
   setMixSaved(id: string, saved: boolean): boolean;
 }
 
@@ -418,13 +422,21 @@ export function createChatStore(adapter: StorageAdapter = createDefaultAdapter()
             : original.title + ' (копия)',
         createdAt: now,
         updatedAt: original.updatedAt,
-        messages: original.messages.map((m) => ({
-          id: generateId('msg'),
-          role: m.role,
-          text: m.text,
-          at: m.at,
-          mixId: m.mixId,
-        })),
+        messages: original.messages.map((message) => {
+          // Содержимое сохраняется полностью: вложения, рекомендации, выбранные песни.
+          // Новые id сообщений и глубокие копии полей — копия не связана с оригиналом.
+          const copyMessage: ChatMessage = {
+            id: generateId('msg'),
+            role: message.role,
+            text: message.text,
+            at: message.at,
+            mixId: message.mixId,
+          };
+          if (message.songs) copyMessage.songs = deepClone(message.songs);
+          if (message.selectedSong) copyMessage.selectedSong = deepClone(message.selectedSong);
+          if (message.audio) copyMessage.audio = deepClone(message.audio);
+          return copyMessage;
+        }),
         settings: deepClone(original.settings),
         context: deepClone(original.context),
       };
@@ -561,6 +573,34 @@ export function createChatStore(adapter: StorageAdapter = createDefaultAdapter()
     },
 
     listMixes: () => state.mixes,
+
+    setMixDuration(id, durationSec) {
+      const mix = store.getMix(id);
+      if (!mix || !Number.isFinite(durationSec) || durationSec <= 0) return false;
+      // Уже сохранена та же длительность (в пределах долей секунды) — не пишем зря.
+      if (
+        typeof mix.durationSec === 'number' &&
+        Math.abs(mix.durationSec - durationSec) < 0.05
+      ) {
+        return true;
+      }
+      mutate((s) => ({
+        ...s,
+        mixes: s.mixes.map((m) => (m.id === id ? { ...m, durationSec } : m)),
+      }));
+      return true;
+    },
+
+    setMixName(id, name) {
+      const mix = store.getMix(id);
+      const trimmed = typeof name === 'string' ? name.trim() : '';
+      if (!mix || !trimmed || mix.name === trimmed) return false;
+      mutate((s) => ({
+        ...s,
+        mixes: s.mixes.map((m) => (m.id === id ? { ...m, name: trimmed } : m)),
+      }));
+      return true;
+    },
 
     setMixSaved(id, saved) {
       const mix = store.getMix(id);

@@ -88,7 +88,10 @@ export const CollectionView = memo(function CollectionView() {
                   <span className="col-chat" title={chat ? chat.title : ''}>
                     {chat ? 'Чат: ' + chat.title : 'Сохранённый микс'}
                   </span>
-                  <span className="col-dur">{formatDuration(MIX_DURATION)}</span>
+                  <span className="col-dur">
+                    {formatDuration(mix.durationSec) ??
+                      (mix.audioUrl ? '—:—' : formatDuration(MIX_DURATION))}
+                  </span>
                 </div>
                 <div className="col-actions">
                   <button

@@ -89,3 +89,32 @@ export function toggleChatAudio(msgId: string, src: string | null): void {
 export function isCurrentAudio(msgId: string, snapshotValue: ChatAudioSnapshot): boolean {
   return snapshotValue.msgId === msgId;
 }
+
+/**
+ * Освобождение аудио удалённого чата: останавливает воспроизведение, если
+ * играет вложение из удалённых сообщений, и отзывает ObjectURL, на которые
+ * больше не ссылается ни одно сообщение (ссылки копий сохраняются).
+ */
+export function releaseMessageAudio(msgIds: string[]): void {
+  // Играет ли сейчас вложение из удалённых сообщений
+  if (audioEl && activeMsgId && msgIds.includes(activeMsgId)) {
+    audioEl.pause();
+    audioEl = null;
+    activeMsgId = null;
+    progress = 0;
+    emit();
+  }
+
+  const releasedUrls = new Set<string>();
+  for (const id of msgIds) {
+    const url = objectUrls.get(id);
+    if (url) releasedUrls.add(url);
+    objectUrls.delete(id);
+  }
+  // URL освобождается, только если ни одно оставшееся сообщение (например,
+  // копия чата) больше на него не ссылается.
+  const stillUsed = new Set(objectUrls.values());
+  for (const url of releasedUrls) {
+    if (!stillUsed.has(url)) URL.revokeObjectURL(url);
+  }
+}

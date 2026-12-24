@@ -202,12 +202,12 @@ body.page-studio {
   padding: 0 24px 14px !important;
   scroll-snap-type: none !important;
 }
-/* Первая плашка: зацикленная GIF-анимация промпта */
-.ravix-visual-gif {
+/* Визуалы-картинки (GIF/PNG интерфейсов) на всю область плашки */
+.ravix-visual-img {
   padding: 0 !important;
   background: #0b0b18 !important;
 }
-.ravix-visual-gif img {
+.ravix-visual-img img {
   width: 100%;
   height: 100%;
   object-fit: cover;

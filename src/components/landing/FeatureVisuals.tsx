@@ -1,61 +1,48 @@
-/** Декоративные визуалы карточек (чистая статичная разметка). */
+/** Визуалы карточек: скриншоты интерфейса и зацикленные GIF-анимации. */
 
 import { memo } from 'react';
 
-/** Первая карточка: зацикленная GIF-анимация промпта вместо кругов. */
+/** 01 · ИДЕЯ: зацикленная GIF-анимация промпта. */
 function VisualSearch() {
   return (
-    <div className="ravix-feature-visual ravix-visual-gif">
-      <img
-        src="./assets/prompt-bar.gif"
-        alt="Анимация: опишите, какой микс вы хотите"
-        loading="lazy"
-      />
+    <div className="ravix-feature-visual ravix-visual-img">
+      <img src="./assets/prompt-bar.gif" alt="Анимация: опишите, какой микс вы хотите" loading="lazy" />
     </div>
   );
 }
 
+/** 02 · ДИАЛОГ: неоновый чат с ИИ-диджеем. */
 function VisualChat() {
   return (
-    <div className="ravix-feature-visual ravix-visual-chat">
-      <span className="visual-bubble bubble-one">Смешай jazz и soul</span>
-      <span className="visual-bubble bubble-two">Подбираю звучание…</span>
-      <span className="visual-spark">✦</span>
+    <div className="ravix-feature-visual ravix-visual-img">
+      <img src="./assets/chat-dj.png" alt="Чат с ИИ-диджеем" loading="lazy" />
     </div>
   );
 }
 
+/** 03 · СОХРАНЕНИЕ: GIF-сетка музыкальных плееров. */
 function VisualSave() {
   return (
-    <div className="ravix-feature-visual ravix-visual-save">
-      <span className="save-disc">R</span>
-      <span className="save-arrow">↗</span>
-      <span className="save-card">MY COLLECTION</span>
+    <div className="ravix-feature-visual ravix-visual-img">
+      <img src="./assets/players-grid.gif" alt="Анимация: ваш ремикс в плеере" loading="lazy" />
     </div>
   );
 }
 
-/** Новая карточка «Переключайся между чатами»: две плашки-чата и стрелка. */
+/** 04 · ЧАТЫ: два чата рядом — переключение между диалогами. */
 function VisualChats() {
   return (
-    <div className="ravix-feature-visual ravix-visual-chats">
-      <span className="chat-pill pill-a">Lofi · дождливый вечер</span>
-      <span className="chat-swap" aria-hidden="true">
-        ⇄
-      </span>
-      <span className="chat-pill pill-b">Synthwave · ночь</span>
+    <div className="ravix-feature-visual ravix-visual-img">
+      <img src="./assets/chat-switch.png" alt="Переключение между чатами" loading="lazy" />
     </div>
   );
 }
 
-/** Новая карточка «Собирай свою коллекцию»: полочка миксов с сердцем. */
+/** 05 · БИБЛИОТЕКА: список сохранённых ремиксов. */
 function VisualCollection() {
   return (
-    <div className="ravix-feature-visual ravix-visual-collection">
-      <span className="col-mini">♫</span>
-      <span className="col-mini">♪</span>
-      <span className="col-mini">♫</span>
-      <span className="col-heart">♥</span>
+    <div className="ravix-feature-visual ravix-visual-img">
+      <img src="./assets/collection-list.png" alt="Список сохранённых ремиксов" loading="lazy" />
     </div>
   );
 }

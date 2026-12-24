@@ -466,9 +466,12 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first.kind, "ask")
         self.assertEqual([option.track_id for option in first.options], ["42:1", "42:2"])
 
+        self.assertEqual([choice.role for choice in self.context.pending_choices], ["source"])
+        self.assertEqual(model.calls, 3)
+        self.context = ConversationContext.model_validate_json(self.context.model_dump_json())
         self.assertEqual(resolver.calls, [])
         ready = await run_turn(
-            "2", self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
+            "вторую", self.context, model=FunctionModel(model), search=catalog, resolve_audio=resolver,
             lyrics=lambda track_id: "Текст песни",
         )
         self.assertEqual(ready.kind, "ready")
@@ -523,6 +526,61 @@ class AgentAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([call[0] for call in resolver.calls], ["1:1", "2:2"])
         self.assertFalse(result.options)
         self.assertFalse(self.context.pending_choices)
+
+    async def test_rejected_reference_asks_for_style_but_failure_keeps_fallback(self):
+        catalog = FakeCatalog({
+            "Source": [track("1:1", "Source", ("A",), "Album")],
+            "Private": [track("2:1", "Example", ("B",), "Live"),
+                        track("2:2", "Example", ("B",), "Studio")],
+        })
+        decision = {"action": "ready", "operation": "restyle_by_reference",
+                    "source_query": "Source", "reference_query": "Private", "caption": "Jazz"}
+        for number in (None, 99):
+            with self.subTest(number=number):
+                context = ConversationContext()
+                resolver = FakeResolver({"1:1": "src", "2:1": "fallback"})
+                model = FunctionModel(ScriptedModel([{"output": decision}, {"output": {"number": number}}]))
+                result = await run_turn("Сделай в стиле джаз", context, model=model, search=catalog,
+                                        resolve_audio=resolver, lyrics=lambda _: "Текст песни")
+                self.assertFalse(context.pending_choices)
+                self.assertFalse(result.options)
+                if number is None:
+                    self.assertEqual(result.kind, "ask")
+                    self.assertIn("Уточните стиль", result.message)
+                    self.assertNotIn("Private", result.message)
+                    self.assertFalse(resolver.calls)
+                else:
+                    self.assertEqual(result.plan.reference_id, "fallback")
+
+    async def test_source_error_does_not_expose_hidden_reference_on_number(self):
+        catalog = FakeCatalog({
+            "Source": [track("1:1", "Source", ("A",), "Album"), track("1:2", "Source", ("A",), "Live")],
+            "Private": [track("2:1", "Secret", ("B",), "Album")],
+        })
+        scripted = ScriptedModel([
+            {"output": {"action": "ready", "operation": "restyle_by_reference",
+                        "source_query": "Source", "reference_query": "Private", "caption": "Jazz"}},
+            {"output": {"number": None}},
+            {"output": {"action": "ask", "reason": "Уточните запрос."}},
+        ])
+        model = FunctionModel(scripted)
+        resolver = FakeResolver({}, broken={"1:2"})
+        first = await run_turn("Обработай Source", self.context, model=model, search=catalog, resolve_audio=resolver)
+        self.assertEqual(first.ask_kind, AskKind.TRACK_CHOICE)
+        failed = await run_turn("2", self.context, model=model, search=catalog, resolve_audio=resolver)
+        self.assertEqual(failed.kind, "error")
+        self.assertFalse(self.context.pending_choices)
+        # Совместимость с сохранённым до исправления чатом с образцом в очереди.
+        state = self.context.model_dump(mode="json")
+        state["pending_choices"] = [{
+            "role": "reference", "query": "Private", "draft": {"operation": "restyle_by_reference"},
+            "options": [{"number": 1, "label": "Secret", "track_id": "2:1"}],
+        }]
+        self.context = ConversationContext.model_validate(state)
+        again = await run_turn("9", self.context, model=model, search=catalog)
+        self.assertFalse(again.options)
+        self.assertNotIn("Private", again.message)
+        self.assertEqual(scripted.calls, 3)
 
     async def test_empty_reference_search_keeps_query_private(self):
         query = "Dave Brubeck Take Five"

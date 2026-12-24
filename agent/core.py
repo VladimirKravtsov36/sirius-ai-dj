@@ -36,11 +36,17 @@ from .session import (
     ResolverFn,
     SearchFn,
     choice_number,
-    is_choice_message,
     is_confirmation,
     new_plan_id,
 )
-from .tools import TrackSearchError, resolve_track, resolve_audio_tool, search_tracks, search_yandex_tool
+from .tools import (
+    TrackSearchError,
+    _option_from_ref,
+    resolve_track,
+    resolve_audio_tool,
+    search_tracks,
+    search_yandex_tool,
+)
 
 
 ModelSwitch = Callable[[Model, Model, TurnResult], None]
@@ -144,7 +150,7 @@ def _remember(context: ConversationContext, message: str, result: TurnResult) ->
     del context.history[:-12]
 
 
-def _to_ref(role: str, query: str, option: ChoiceOption) -> TrackRef | None:
+def _to_ref(role: str, query: str, option: ChoiceOption | TrackOption) -> TrackRef | None:
     if not option.track_id:
         return None
     return TrackRef(
@@ -245,6 +251,8 @@ async def _handle_choice(
     context.pending_choices.pop(0)
     deps.search_results[pending.query] = [track_option]
     decision = AgentDecision.model_validate(pending.draft)
+    if pending.cached_reference is not None and decision.reference_query:
+        deps.search_results[decision.reference_query.strip()] = pending.cached_reference
     return await _apply_decision(
         decision, context, deps,
         model=model,
@@ -287,6 +295,12 @@ async def _prepare_tracks(
 
     for role in roles:
         query = decision.source_query if role == "source" else decision.reference_query
+        cover_reference = role == "reference" and decision.operation is Operation.RESTYLE_BY_REFERENCE
+        if cover_reference and context.pending_choices:
+            # Лишь после ручного выбора исходника подбираем скрытый образец.
+            if query:
+                context.pending_choices[0].cached_reference = deps.search_results.get(query.strip())
+            break
         current = context.selected.get(role)
         if current is not None:
             if query and not _same_query(query, current):
@@ -308,7 +322,6 @@ async def _prepare_tracks(
                 options = await search_tracks(deps, alternate)
         except TrackSearchError as error:
             return _error(str(error), reason="track_search_error")
-        cover_reference = role == "reference" and decision.operation is Operation.RESTYLE_BY_REFERENCE
         if not options and not cover_reference:
             return _ask(f"По запросу «{query}» ничего не найдено. Уточните название или исполнителя.")
 
@@ -319,6 +332,9 @@ async def _prepare_tracks(
                 options=options, timeout=model_timeout,
             )
             selection_failed = outcome.failed
+            if cover_reference and outcome.number is None and not outcome.failed:
+                return _ask("Не нашёл подходящий образец. Уточните стиль или назовите другую песню.",
+                            ask_kind=AskKind.AUDIO_UNAVAILABLE)
             if outcome.number is not None:
                 index = outcome.number - 1
                 if cover_reference:
@@ -328,7 +344,11 @@ async def _prepare_tracks(
                 else:
                     options = [options[index]]
 
-        if cover_reference or len(options) > 1:
+        if cover_reference:
+            deps.reference_candidates = options
+            continue
+
+        if len(options) > 1:
             context.pending_choices.append(
                 PendingChoice(
                     role=role,  # type: ignore[arg-type]
@@ -347,21 +367,18 @@ async def _prepare_tracks(
         context.selected[role] = ref
 
     if context.pending_choices:
-        pending = context.pending_choices[0]
-        if pending.role == "reference" and decision.operation is Operation.RESTYLE_BY_REFERENCE:
-            return None  # Образец выберем после подготовки исходника.
-        return _choice_ask(pending)
+        return _choice_ask(context.pending_choices[0])
 
     return None
 
 
 async def _resolve_reference(
-    pending: PendingChoice, context: ConversationContext, deps: AgentDeps,
+    query: str, options: list[TrackOption], context: ConversationContext, deps: AgentDeps,
 ) -> TurnResult | None:
     """Выбрать первую доступную запись из выдачи каталога, не раскрывая её в чате."""
     source = context.selected["source"]
-    for option in pending.options:
-        ref = _to_ref("reference", pending.query, option)
+    for option in options:
+        ref = _to_ref("reference", query, option)
         if ref is None or ref.track_id == source.track_id:
             continue
         # resolve_track принимает только выбранные записи или однозначный результат.
@@ -387,12 +404,9 @@ async def _resolve_selected(
     if decision.operation.needs_second_track:
         roles.append("reference")
 
-    pending_reference = None
-    if decision.operation is Operation.RESTYLE_BY_REFERENCE and context.pending_choices:
-        pending_reference = context.pending_choices.pop(0)
     for role in roles:
-        if role == "reference" and pending_reference:
-            return await _resolve_reference(pending_reference, context, deps)
+        if role == "reference" and decision.reference_query and deps.reference_candidates is not None:
+            return await _resolve_reference(decision.reference_query, deps.reference_candidates, context, deps)
         ref = context.selected.get(role)
         if ref is None:
             return _ask(f"Трек для роли «{role}» ещё не выбран.")
@@ -478,9 +492,8 @@ async def _apply_decision(
     if decision.operation is Operation.SEARCH:
         source = context.selected["source"]
         context.last_edit = None
-        artists = ", ".join(source.artists)
-        name = f"{source.title} — {artists}" if artists else source.title
-        return TurnResult(kind="ready", message=f"Выбрана запись «{name}».", track=source)
+        label = _option_from_ref(source, 1).label
+        return TurnResult(kind="ready", message=f"Выбрана запись «{label}».", track=source)
 
     problem = await _resolve_selected(decision, context, deps)
     if problem is not None:
@@ -597,7 +610,7 @@ async def run_turn(
         _remember(context, message, result)
         return result
 
-    number = choice_number(message) if context.pending_choices and is_choice_message(message) else None
+    number = choice_number(message) if context.pending_choices else None
     if number is not None:
         result = await _handle_choice(
             context, deps, number, model=model, model_timeout=model_timeout,

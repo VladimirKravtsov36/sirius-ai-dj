@@ -7,11 +7,11 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from yandex_music_search import TrackMatch
 
-from .outputs import AgentDecision, AudioRef, PendingChoice, PendingPlan, TrackOption, TrackRef
+from .outputs import AgentDecision, AudioRef, Operation, PendingChoice, PendingPlan, TrackOption, TrackRef
 
 
 SearchFn = Callable[[str], Sequence[TrackMatch]]
@@ -29,6 +29,15 @@ class ConversationContext(BaseModel):
     last_edit: AgentDecision | None = None
     history: list[str] = Field(default_factory=list)
 
+    @field_validator("pending_choices")
+    @classmethod
+    def visible_choices(cls, choices: list[PendingChoice]) -> list[PendingChoice]:
+        # В старых сохранённых чатах скрытый образец мог остаться в очереди.
+        return [
+            item for item in choices
+            if not (item.role == "reference" and item.draft.get("operation") == Operation.RESTYLE_BY_REFERENCE)
+        ]
+
 
 @dataclass
 class AgentDeps:
@@ -42,16 +51,18 @@ class AgentDeps:
     resolved: dict[str, AudioRef] = field(default_factory=dict)
     search_calls: list[str] = field(default_factory=list)
     resolve_calls: list[str] = field(default_factory=list)
+    reference_candidates: list[TrackOption] | None = None
 
 
 _NUMBER_WORDS = {
-    "один": 1, "одна": 1, "первый": 1, "первая": 1,
-    "два": 2, "две": 2, "второй": 2, "вторая": 2,
-    "три": 3, "третий": 3, "третья": 3,
-    "четыре": 4, "четвёртый": 4, "четвертый": 4,
-    "пять": 5, "пятый": 5, "пятая": 5,
+    "один": 1, "одна": 1, "первый": 1, "первая": 1, "первую": 1,
+    "два": 2, "две": 2, "второй": 2, "вторая": 2, "вторую": 2,
+    "три": 3, "третий": 3, "третья": 3, "третью": 3,
+    "четыре": 4, "четвертый": 4, "четвертая": 4, "четвертую": 4,
+    "пять": 5, "пятый": 5, "пятая": 5, "пятую": 5,
     "first": 1, "second": 2, "third": 3,
 }
+_CHOICE = re.compile(r"(?:(?:вариант|номер|запись|трек)\s+)?№?\s*(\w+)[.!]?")
 _CONFIRM_PHRASES = {
     "да", "давай", "да заменить", "давай заменить", "заменить",
     "подтверждаю", "подтвердить", "подтверждаю замену",
@@ -62,14 +73,17 @@ _PLAN_ID = re.compile(r"(?<![\w-])([0-9a-f]{8})(?![\w-])", re.IGNORECASE)
 
 
 def is_choice_message(message: str) -> bool:
-    text = message.strip().casefold()
-    return text.isdecimal() or text in _NUMBER_WORDS
+    return choice_number(message) is not None
 
 
 def choice_number(message: str) -> int | None:
-    text = message.strip().casefold()
+    match = _CHOICE.fullmatch(message.strip().casefold().replace("ё", "е"))
+    if not match:
+        return None
+    text = match[1]
     if text.isdecimal():
-        return int(text)
+        # Слишком длинный номер тоже оставляет список открытым.
+        return int(text) if len(text) <= 10 else 0
     return _NUMBER_WORDS.get(text)
 
 

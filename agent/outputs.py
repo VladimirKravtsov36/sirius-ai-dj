@@ -191,6 +191,7 @@ class PendingChoice(BaseModel):
     draft: dict[str, Any]
     request: str | None = None
     selection_failed: bool = False
+    cached_reference: list[TrackOption] | None = None
 
 
 class PendingPlan(BaseModel):

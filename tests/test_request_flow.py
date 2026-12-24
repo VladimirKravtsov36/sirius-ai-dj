@@ -37,7 +37,7 @@ class RequestFlowTests(unittest.IsolatedAsyncioTestCase):
         model = FunctionModel(reply)
         first = await run_turn("Найди Demo", context, model=model, search=catalog, model_timeout=0.5)
         self.assertIn("Не смог автоматически выбрать", first.message)
-        picked = await run_turn("2", context, model=model, search=catalog)
+        picked = await run_turn("вариант 2", context, model=model, search=catalog)
         self.assertEqual(picked.track.track_id, "a:2")
         self.assertEqual(len(calls), 2)
         self.assertEqual(catalog.calls, ["Demo"])
@@ -54,7 +54,7 @@ class RequestFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(query, "Du hast")
             return [
                 TrackMatch("demo:1", "Du hast", None, ("Demo",), "Album", 100_000),
-                TrackMatch("demo:2", "Du hast", None, ("Demo",), "Single", 101_000),
+                TrackMatch("demo:2", "Du hast", "Live", ("Demo",), "Single", 101_000),
             ]
 
         def resolve(*args, **kwargs):
@@ -63,6 +63,7 @@ class RequestFlowTests(unittest.IsolatedAsyncioTestCase):
         chosen = await run_turn("Найди Du hast", context, model=model, search=search, resolve_audio=resolve)
         self.assertEqual(chosen.kind, "ready")
         self.assertEqual(chosen.track.track_id, "demo:2")
+        self.assertIn("Demo — Du hast (Live) | Single | 1:41", chosen.message)
         self.assertIsNone(chosen.plan)
         self.assertEqual(scripted.calls, 2)
 

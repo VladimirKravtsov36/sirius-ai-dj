@@ -250,7 +250,7 @@ def llm_app(fake_ace, monkeypatch):
 
 
 @asynccontextmanager
-async def drive_llm_app(settings, fake_ace, monkeypatch, agent):
+async def drive_llm_app(settings, fake_ace, monkeypatch, agent, lyrics_service=None):
     """Как drive_app, но с LLM-агентом вместо заглушки."""
     import httpx
 
@@ -262,7 +262,7 @@ async def drive_llm_app(settings, fake_ace, monkeypatch, agent):
         return AceStepClient(base_url, api_key, **kwargs)
 
     monkeypatch.setattr(main_module, "AceStepClient", patched_client)
-    app = main_module.create_app(settings)
+    app = main_module.create_app(settings, lyrics_service=lyrics_service)
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -319,8 +319,8 @@ class TestEndToEnd:
             assert audio.headers["content-type"].startswith("audio/wav")
 
     @pytest.mark.anyio
-    async def test_missing_lyrics_goes_through_needs_input(self, settings, fake_ace, monkeypatch):
-        import asyncio
+    async def test_missing_lyrics_transcribed_automatically(self, settings, fake_ace, monkeypatch):
+        from tests.helpers import FakeLyricsService
 
         catalog = FakeCatalog({
             "Демо Знаешь ли ты": [track("y:src", "Знаешь ли ты", ("Демо",), "Альбом", 6000)],
@@ -330,8 +330,10 @@ class TestEndToEnd:
         resolver = FakeResolver({"y:src": "trk-no-lyrics", "y:ref": "trk-ref-jazz"})
         agent = LlmAgent(FunctionModel(ScriptedModel([READY_WITH_REFERENCE])),
                          search=catalog, resolve_audio=resolver, lyrics=lambda _: None)
+        service = FakeLyricsService("Snow falls over the silent city")
 
-        async with drive_llm_app(settings, fake_ace, monkeypatch, agent) as client:
+        async with drive_llm_app(settings, fake_ace, monkeypatch, agent,
+                                 lyrics_service=service) as client:
             await login_async(client)
             chat_id = await make_chat_async(client)
             view = (await client.post("/turns", json={
@@ -339,16 +341,16 @@ class TestEndToEnd:
                 "message": "Сделай Знаешь ли ты Демо джазовой как Demo Jazz",
             })).json()
 
+            assert service.calls == ["trk-no-lyrics"]
             cover = [e for e in view["events"] if e.get("type") == "cover"][-1]
-            assert cover["status"] == "needs_input"
-            assert "текст" in cover["text"].lower()
-
-            # Текст прислан сообщением — план продолжается без нового вызова LLM.
-            view = (await client.post("/turns", json={
-                "chat_id": chat_id, "message": "Знаешь ли ты, ночью долгой\nНе гаснет свет в окне.",
-            })).json()
+            assert cover["status"] == "running"
+            assert not [e for e in view["events"] if e.get("status") == "needs_input"]
+            assert "pending_request" not in view
             assert view["active_job"]["status"] == "running"
+
             await wait_release_async(fake_ace)
+            payload = fake_ace.release_payloads[0]
+            assert payload["lyrics"] == "Snow falls over the silent city"
 
             done = await wait_cover_done(client, chat_id)
             assert done["status"] == "done"

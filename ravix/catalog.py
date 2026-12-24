@@ -2,9 +2,9 @@
 
 Импорт: `download_track` (полный MP3) → `prepare_audio` (WAV 48 кГц) →
 `check_wav` (тишина/обрыв — понятная ошибка, пункт 3.3 плана Гоши) →
-Storage: audio.wav + metadata.json + lyrics.txt. Текст сохраняется на диске,
-поэтому /turns находит его без сети, и needs_input включается только когда
-текста в каталоге действительно нет.
+Storage: audio.wav + metadata.json + lyrics.txt (Яндекс). Если текста в
+каталоге нет, сервер сам получает его через Whisper → LLM и кладёт в
+lyrics.asr.txt — пользователь в цепочке не участвует.
 
 ID записей Яндекса содержат двоеточие (``12345:678``), а Storage принимает
 только [A-Za-z0-9._-]; маппинг в ``ya-12345-678`` детерминированный, поэтому
@@ -116,7 +116,7 @@ class Catalog:
         """Текст песни — в lyrics.txt рядом с треком; нет текста — нет файла."""
         try:
             lyrics = fetch_catalog_lyrics(client, track_id)
-        except Exception:  # noqa: BLE001 - нет текста → сервер попросит вставить
+        except Exception:  # noqa: BLE001 - нет текста → сервер распознает через Whisper
             return
         if lyrics:
             self._storage.save_lyrics(local_id, lyrics)

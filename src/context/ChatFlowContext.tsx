@@ -152,7 +152,7 @@ function applyEvents(
         continue;
       }
       applied.push(signature);
-      if (event.status === 'needs_input' && event.text) {
+      if ((event.status === 'lyrics_failed' || event.status === 'needs_input') && event.text) {
         chatStore.addMessage(chatId, 'bot', event.text);
       } else if (event.status === 'done' && event.result_audio_id) {
         const audioUrl = ravix.audioUrl(event.result_audio_id);

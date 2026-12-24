@@ -70,29 +70,54 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [playing, setPlaying] = useState(false);
   const [playhead, setPlayhead] = useState(0);
   const [volume, setVolumeState] = useState(70);
+  // Длительность из метаданных загруженного аудиофайла (у демо-миксов — null).
+  const [mediaDuration, setMediaDuration] = useState<number | null>(null);
+  // Принудительный перезапуск того же аудио (повторный выбор текущего микса).
+  const [restartNonce, setRestartNonce] = useState(0);
 
   const mixes = chatStore.listMixes();
   const currentMix = mixes[mixIndex] || null;
   // Микс с реальным аудио (RAVIX) играется элементом Audio, демо — таймером.
   const audioUrl = currentMix?.audioUrl || null;
-  const duration = currentMix?.durationSec || MIX_DURATION;
+  const storedDuration =
+    typeof currentMix?.durationSec === 'number' &&
+    Number.isFinite(currentMix.durationSec) &&
+    currentMix.durationSec > 0
+      ? currentMix.durationSec
+      : null;
+  // Настоящая длительность: метаданные аудио → сохранённое значение → демо-константа.
+  const duration = audioUrl ? (mediaDuration ?? storedDuration ?? MIX_DURATION) : MIX_DURATION;
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const uiRef = useRef(ui);
+  uiRef.current = ui;
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
 
   const showQueuedMix = useCallback(
     (index: number, silent = false) => {
       const track = chatStore.listMixes()[index];
       if (!track) return;
-      // Смена микса: остановить прежнее аудио и начать с нуля.
-      if (audioRef.current) {
+      // Тот же аудиофайл уже выбран — не пересоздаём элемент (иначе пропадёт
+      // загруженная длительность), а перезапускаем его с начала.
+      const sameAudio = !!track.audioUrl && track.audioUrl === audioUrl;
+      if (sameAudio) {
+        if (audioRef.current) {
+          audioRef.current.pause();
+          audioRef.current.currentTime = 0;
+        }
+        setRestartNonce((n) => n + 1);
+      } else if (audioRef.current) {
+        // Смена микса: остановить прежнее аудио и начать с нуля.
         audioRef.current.pause();
         audioRef.current = null;
       }
       setMixIndex(index);
       setPlayhead(0);
       setPlaying(false);
+      if (!sameAudio) setMediaDuration(null);
       if (!silent) ui.notify(`Микс ${index + 1} из ${chatStore.listMixes().length}`);
     },
-    [ui],
+    [ui, audioUrl],
   );
 
   const showMixById = useCallback(
@@ -129,31 +154,70 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(timer);
   }, [playing, audioUrl, duration]);
 
-  // Реальное аудио: элемент создаётся на микс, события двигают playhead.
+  // Реальное аудио: элемент создаётся сразу при выборе микса (preload="metadata"),
+  // чтобы плеер знал настоящую длительность ещё до нажатия «▶». События элемента
+  // двигают playhead и сохраняют длительность в стор (переживает перезагрузку).
   useEffect(() => {
     if (!audioUrl) return;
+    const mixId = currentMix?.id ?? null;
+    const el = new Audio();
+    el.preload = 'metadata';
+    el.volume = volumeRef.current / 100;
+    audioRef.current = el;
+
+    const applyDuration = () => {
+      const d = el.duration;
+      if (!Number.isFinite(d) || d <= 0) return;
+      setMediaDuration(d);
+      if (mixId) chatStore.setMixDuration(mixId, d);
+    };
+    const onTimeUpdate = () => {
+      if (audioRef.current === el) setPlayhead(el.currentTime);
+    };
+    const onEnded = () => {
+      if (audioRef.current !== el) return;
+      setPlaying(false);
+      setPlayhead(0);
+    };
+    const onError = () => {
+      if (audioRef.current !== el) return;
+      setPlaying(false);
+      uiRef.current.notify('Не удалось загрузить аудио версии');
+    };
+
+    el.addEventListener('loadedmetadata', applyDuration);
+    el.addEventListener('durationchange', applyDuration);
+    el.addEventListener('timeupdate', onTimeUpdate);
+    el.addEventListener('ended', onEnded);
+    el.addEventListener('error', onError);
+
+    setMediaDuration(null);
+    el.src = mediaUrl(audioUrl);
+    el.load();
+
+    return () => {
+      el.removeEventListener('loadedmetadata', applyDuration);
+      el.removeEventListener('durationchange', applyDuration);
+      el.removeEventListener('timeupdate', onTimeUpdate);
+      el.removeEventListener('ended', onEnded);
+      el.removeEventListener('error', onError);
+      el.pause();
+      if (audioRef.current === el) audioRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioUrl]);
+
+  // Воспроизведение/пауза: элемент уже создан эффектом выше; pause() оставляет
+  // его для метаданных и продолжения с текущей позиции.
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!audioUrl || !el) return;
     if (!playing) {
-      audioRef.current?.pause();
+      el.pause();
       return;
     }
-    if (!audioRef.current) {
-      const el = new Audio(mediaUrl(audioUrl));
-      el.preload = 'auto';
-      el.volume = volume / 100;
-      el.addEventListener('timeupdate', () => setPlayhead(el.currentTime));
-      el.addEventListener('ended', () => {
-        setPlaying(false);
-        setPlayhead(0);
-      });
-      el.addEventListener('error', () => {
-        setPlaying(false);
-        ui.notify('Не удалось загрузить аудио версии');
-      });
-      audioRef.current = el;
-    }
-    void audioRef.current.play().catch(() => setPlaying(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, audioUrl]);
+    void el.play().catch(() => setPlaying(false));
+  }, [playing, audioUrl, restartNonce]);
 
   // Громкость применяется к реальному аудио; демо-таймер громкость не имитирует.
   useEffect(() => {
@@ -161,12 +225,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [volume]);
 
   const togglePlay = useCallback(() => {
-    setPlaying((prev) => {
-      const next = !prev;
-      if (next && playhead >= duration) setPlayhead(0);
-      return next;
-    });
-  }, [playhead, duration]);
+    if (playing) {
+      setPlaying(false);
+      return;
+    }
+    // Позиция в конце трека — начинаем воспроизведение с начала.
+    if (playhead >= duration) {
+      setPlayhead(0);
+      if (audioRef.current) audioRef.current.currentTime = 0;
+    }
+    setPlaying(true);
+  }, [playing, playhead, duration]);
 
   const togglePlayMix = useCallback(
     (mix: Mix) => {

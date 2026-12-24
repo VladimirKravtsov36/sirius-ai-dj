@@ -27,22 +27,302 @@ body.page-studio {
 }
 
 /* ============================================================================
-   Раздел «Что RAVIX умеет сегодня»: подзаголовок и счётчик возможностей —
-   справа; лента плашек листается колесом мыши (см. FeaturesSection.tsx).
+   «Что можно уже сегодня»: отдельный полноэкранный блок с тремя
+   пластинками — по одной на функцию сервиса.
    ============================================================================ */
-.ravix-info-lead {
-  margin-left: auto !important;
-  text-align: right !important;
+.ravix-modes {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 90px clamp(22px, 7vw, 110px);
+  border-top: 1px solid rgba(177, 74, 237, 0.18);
+}
+.ravix-modes .ravix-info-kicker {
+  margin-bottom: 16px;
+}
+.ravix-modes h2 {
+  font: 800 clamp(27px, 4vw, 46px) 'Unbounded', sans-serif !important;
+  line-height: 1.2;
+  letter-spacing: -.02em;
+  color: #f1edff !important;
+  margin: 0 0 clamp(30px, 6vh, 64px) !important;
+  max-width: none !important;
+}
+.ravix-modes-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(28px, 5vw, 72px);
+}
+.ravix-mode {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 26px;
+  position: relative;
+}
+/* Свечение под пластинкой */
+.ravix-mode::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: min(100%, 270px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -6%);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(177, 74, 237, 0.3) 0%,
+    rgba(177, 74, 237, 0.12) 55%,
+    transparent 76%
+  );
+  filter: blur(28px);
+  pointer-events: none;
+}
+.ravix-mode-disc {
+  width: min(100%, 270px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(circle at 50% 50%, #17151e 0 9%, transparent 9.2%),
+    repeating-radial-gradient(circle at 50% 50%, #08080d 0 2px, #24212b 2.5px 3.2px, #09090f 3.8px 5.2px),
+    radial-gradient(circle, #26222d, #050509 70%);
+  box-shadow:
+    0 25px 60px rgba(0, 0, 0, 0.6),
+    0 0 0 1px rgba(221, 199, 255, 0.14),
+    0 0 60px rgba(177, 74, 237, 0.14),
+    inset 0 0 40px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+}
+/* Медленный блик, пробегающий по пластинке */
+.ravix-mode-shine {
+  position: absolute;
+  inset: -30%;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0 18%,
+    rgba(255, 255, 255, 0.09) 24%,
+    transparent 31% 58%,
+    rgba(177, 74, 237, 0.1) 65%,
+    transparent 73%
+  );
+  mix-blend-mode: screen;
+  animation: ravix-mode-shine-spin 9s linear infinite;
+}
+@keyframes ravix-mode-shine-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.ravix-mode-label {
+  width: 40%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #7136a8;
+  border: 4px solid #111018;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.18),
+    0 0 30px rgba(177, 74, 237, 0.28);
+  position: relative;
+  z-index: 1;
+}
+.ravix-mode figcaption {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  text-align: center;
+}
+.ravix-mode-name {
+  font: 700 clamp(16px, 1.6vw, 21px) 'Golos Text', sans-serif;
+  color: #f1edff;
+}
+.ravix-mode-text {
+  font: 400 13.5px/1.6 'Golos Text', sans-serif;
+  color: #a99abf;
+  max-width: 340px;
+}
+/* Кнопка «НАЧАТЬ» — как на главной, крупнее */
+.ravix-modes-cta {
+  display: block;
+  margin: clamp(44px, 8vh, 90px) auto 0;
+  padding: 26px 78px;
+  border-radius: 999px;
+  border: 0;
+  background: #b14aed;
+  color: #080611;
+  font: 800 clamp(18px, 1.6vw, 23px) 'Unbounded', sans-serif;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+  box-shadow: 0 18px 60px rgba(177, 74, 237, 0.35);
+  transition: background 0.2s, transform 0.2s, box-shadow 0.2s;
+}
+.ravix-modes-cta:hover {
+  background: #c77aff;
+  transform: translateY(-2px);
+  box-shadow: 0 24px 80px rgba(177, 74, 237, 0.5);
+}
+.ravix-modes-cta:active {
+  transform: translateY(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ravix-mode-shine {
+    animation: none;
+  }
+  .ravix-modes-cta,
+  .ravix-modes-cta:hover {
+    transform: none;
+  }
+}
+@media (max-width: 720px) {
+  .ravix-modes-grid {
+    grid-template-columns: 1fr;
+    gap: 44px;
+  }
+  .ravix-mode-disc {
+    width: min(100%, 250px);
+  }
+}
+.ravix-info-band {
+  min-height: calc(100svh - 90px);
+  display: flex;
+  flex-direction: column;
+}
+.ravix-feature-grid {
+  margin-top: 64px !important; /* лента поднята выше; остаток воздуха уходит под неё */
+  scrollbar-width: none !important;
+  padding: 0 24px 14px !important;
+  scroll-snap-type: none !important;
+}
+/* Визуалы-картинки (GIF/PNG интерфейсов) на всю область плашки */
+.ravix-visual-img {
+  padding: 0 !important;
+  background: #0b0b18 !important;
+}
+.ravix-visual-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+/* Карточка «Переключайся между чатами»: две плашки-чата и стрелка */
+.ravix-visual-chats {
+  flex-direction: row !important;
+  gap: 14px !important;
+  flex-wrap: wrap;
+}
+.chat-pill {
+  padding: 10px 14px;
+  border: 1px solid rgba(193, 123, 255, 0.32);
+  border-radius: 99px;
+  color: #e9ddf8;
+  font: 500 11px 'Golos Text', sans-serif;
+  background: rgba(45, 34, 69, 0.9);
+  white-space: nowrap;
+}
+.chat-pill.pill-a {
+  transform: rotate(-2deg);
+}
+.chat-pill.pill-b {
+  transform: rotate(2deg);
+  color: #c9a5f4;
+}
+.chat-swap {
+  font-size: 26px;
+  color: #c17bff;
+}
+/* Карточка «Собирай свою коллекцию»: полочка миксов с сердцем */
+.ravix-visual-collection {
+  flex-direction: row !important;
+  gap: 12px !important;
+}
+.col-mini {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(193, 123, 255, 0.3);
+  color: #d9baff;
+  font-size: 19px;
+  background: repeating-radial-gradient(circle, #26203b 0 2px, #111022 3px 5px);
+}
+.col-mini:nth-child(2) {
+  transform: rotate(3deg);
+}
+.col-mini:nth-child(3) {
+  transform: rotate(-2deg);
+}
+.col-heart {
+  position: absolute;
+  right: 20px;
+  top: 20px;
+  color: #c17bff;
+  font-size: 24px;
+}
+.ravix-info-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 56px;
+}
+.ravix-info-left > h2 {
+  margin: 46px 0 12px !important;
+  font: 800 clamp(32px, 5vw, 58px)/1.2 'Unbounded', sans-serif !important;
+  letter-spacing: -.045em !important;
+  max-width: 800px !important;
+  color: #f1edff !important;
+}
+.ravix-info-left h2 span {
+  color: #c17bff;
+}
+.ravix-info-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding-top: 6px;
+}
+.ravix-info-right .ravix-info-lead {
+  margin-top: auto !important; /* подзаголовок и счётчик — у низа шапки, ближе к плашкам */
+  max-width: 310px !important;
+  text-align: left !important;
 }
 .ravix-feature-count {
   justify-content: flex-end !important;
+  margin: 20px 0 0 !important;
 }
-/* Лента без видимого скроллбара, плашки шире, снап мягче —
-   листание колесом мыши реализовано в FeaturesSection.tsx. */
+.ravix-feature-count i {
+  width: 110px !important;
+}
+.ravix-feature-hint {
+  margin: 12px 0 0 !important;
+}
+@media (max-width: 720px) {
+  .ravix-info-top {
+    grid-template-columns: 1fr;
+  }
+  .ravix-info-left > h2 {
+    margin-top: 16px !important;
+  }
+  .ravix-info-right {
+    align-items: flex-start;
+    padding-top: 0;
+    margin-bottom: 26px;
+  }
+}
+/* Лента без видимого скроллбара, плашки шире — листание колесом мыши
+   с плавным догоняющим движением (FeaturesSection.tsx). */
 .ravix-feature-grid {
   scrollbar-width: none !important;
   padding: 0 24px 14px !important;
-  scroll-snap-type: x proximity !important;
+  scroll-snap-type: none !important;
 }
 .ravix-feature-grid::-webkit-scrollbar {
   display: none !important;

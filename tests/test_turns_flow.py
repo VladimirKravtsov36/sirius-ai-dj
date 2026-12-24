@@ -29,6 +29,8 @@ async def test_full_cover_flow(settings, fake_ace, monkeypatch):
         chat = view.json()
         cover_events = [e for e in chat["events"] if e["type"] == "cover"]
         assert cover_events and cover_events[0]["status"] == "running"
+        assert cover_events[0]["title"] == "Знаешь ли ты (тест)"
+        assert cover_events[0]["artists"] == ["Демо"]
         job_id = chat["active_job"]["job_id"]
 
         # Пресет блока 05 ушёл в ACE-Step (задача 4): сверяем исходящий JSON.
@@ -58,6 +60,7 @@ async def test_full_cover_flow(settings, fake_ace, monkeypatch):
                        if e["type"] == "cover" and e.get("status") == "done"]
         assert done_events[0]["result_audio_id"] == job_id
         assert done_events[0]["original_audio_id"] == "trk-src-ru"
+        assert done_events[0]["title"] == "Знаешь ли ты (тест)"
 
         # Аудио версии и исходник отдаются плееру.
         assert (await client.get(f"/audio/{job_id}")).status_code == 200
@@ -78,6 +81,7 @@ async def test_needs_input_then_lyrics_continues_plan(settings, fake_ace, monkey
         assert view.status_code == 200
         event = next(e for e in chat["events"] if e.get("status") == "needs_input")
         assert event["reason"] == "lyrics_missing"
+        assert event["title"] == "Instrumental Source"
         assert chat["active_job"] is None  # GPU не запускался
         assert fake_ace.release_payloads == []
 

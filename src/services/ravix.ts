@@ -15,6 +15,9 @@ export interface RavixEvent {
   status?: string;
   job_id?: string;
   result_audio_id?: string;
+  /** Название исходной песни (в событиях cover). */
+  title?: string;
+  artists?: string[];
   retryable?: boolean;
   ts?: number;
   [key: string]: unknown;

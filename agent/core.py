@@ -32,6 +32,7 @@ from .selection import select_track
 from .session import (
     AgentDeps,
     ConversationContext,
+    LyricsFallback,
     LyricsFn,
     ResolverFn,
     SearchFn,
@@ -502,16 +503,16 @@ async def _apply_decision(
         return TurnResult(kind="ready", message=f"План готов: {_plan_text(plan)}", plan=plan)
 
     if decision.operation is Operation.RELYRICS_BY_TEXT:
-        # Замена только слов: новый текст из решения агента. Если слов нет —
-        # берём оригинальный текст из Я.Музыки и даём модели второй ход:
-        # она меняет слова по запросу пользователя, сохраняя структуру
-        # строк, рифму, слог и длину (ревью: придумывать надо от оригинала).
-        original = _lyrics_for(source, deps)
+        # Готовые слова не требуют ни распознавания, ни второго запроса к модели.
         new_words = (decision.lyrics or "").strip()
-        if not new_words and original and model is not None:
+        original = None if new_words else _lyrics_for(source, deps)
+        if not new_words and not original and deps.lyrics_fallback is not None:
+            # Резолвер уже подготовил локальную запись, в том числе после выбора по номеру.
+            original = clean_lyrics(await deps.lyrics_fallback(source.audio_id))
+        if original:
             prompt = (
                 f"{request}\n\n"
-                f"Оригинальный текст песни (найден в Яндекс Музыке):\n{original}\n\n"
+                f"Оригинальный текст песни:\n{original}\n\n"
                 "Замени слова этого текста по запросу пользователя, сохранив структуру "
                 "строк, рифму, слог и примерную длину строк. Верни action=ready, "
                 "operation=relyrics_by_text и поле lyrics с новым текстом целиком."
@@ -575,6 +576,7 @@ async def run_turn(
     search: SearchFn | None = None,
     resolve_audio: ResolverFn | None = None,
     lyrics: LyricsFn | None = None,
+    lyrics_fallback: LyricsFallback | None = None,
     fallback_model: Model | None = None,
     on_model_switch: ModelSwitch | None = None,
     model_timeout: float | None = None,
@@ -601,6 +603,7 @@ async def run_turn(
         search=search or default_search,
         resolve_audio=resolve_audio or default_resolve_audio,
         lyrics=lyrics or default_lyrics,
+        lyrics_fallback=lyrics_fallback,
     )
 
     confirmed, explicit_id = is_confirmation(message)

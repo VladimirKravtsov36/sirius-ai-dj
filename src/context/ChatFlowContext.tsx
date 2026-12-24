@@ -168,7 +168,7 @@ function applyEvents(
       if (!existing && chatId === chatStore.getActiveChatId() && !player.playing) {
         player.showMixById(mix.id, true);
       }
-    } else if (fresh && (event.status === 'needs_input' || event.status === 'failed') && event.text) {
+    } else if (fresh && (event.status === 'lyrics_failed' || event.status === 'needs_input' || event.status === 'failed') && event.text) {
       chatStore.addMessage(chatId, 'bot', event.text);
     }
   }

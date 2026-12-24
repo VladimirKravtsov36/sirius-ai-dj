@@ -12,9 +12,9 @@ ready/error) и хранит своё состояние в `ConversationContext
   `cover_plan` промахнётся мимо Storage (проверяется в tests/test_llm_agent.py);
 - маппит результат: cover-план → `cover_plan`, остальное → текст в чат, с
   нумерованным списком вариантов при выборе записи;
-- «нет слов исходника» сюда не попадает: план без лирики уходит на сервер, и
-  существующий needs_input/pending_request (`ravix/main.py`) срабатывает как
-  раньше — механику не дублируем;
+- «нет слов исходника»: сервер сам получает текст (Яндекс → Whisper → LLM),
+  при замене слов исходник нужен до второго запроса к модели, для кавера —
+  при запуске генерации. При сбое возвращается статус lyrics_failed.
 - команды сведения обрабатывает сервер до запуска LLM;
 - кавер без образца: агент сам подбирает запись по описанию стиля (доска,
   блок 02 «Как агент выбирает образец»); если подбор не удался — просит
@@ -30,7 +30,7 @@ from pydantic_ai.models import Model
 from agent import ConversationContext, Operation, run_turn
 from agent.outputs import AskKind, TurnResult
 from agent.runtime import DEFAULT_TIMEOUT, load_models
-from agent.session import LyricsFn, ResolverFn, SearchFn
+from agent.session import LyricsFallback, LyricsFn, ResolverFn, SearchFn
 
 from .protocol import AgentReply, CoverPlan
 
@@ -45,7 +45,7 @@ REFERENCE_REQUIRED = (
 )
 
 
-def build_llm_agent(settings, storage=None) -> LlmAgent | None:
+def build_llm_agent(settings, storage=None, lyrics_fallback: LyricsFallback | None = None) -> LlmAgent | None:
     """Собрать агента из настроек; None — брать StubAgent.
 
     В режиме auto отсутствие ключа выбранного провайдера включает заглушку.
@@ -85,6 +85,7 @@ def build_llm_agent(settings, storage=None) -> LlmAgent | None:
         search=search,
         resolve_audio=resolve_audio,
         lyrics=lyrics,
+        lyrics_fallback=lyrics_fallback,
         model_timeout=models.timeout,
     )
 
@@ -99,6 +100,7 @@ class LlmAgent:
         search: SearchFn,
         resolve_audio: ResolverFn,
         lyrics: LyricsFn,
+        lyrics_fallback: LyricsFallback | None = None,
         fallback_model: Model | None = None,
         model_timeout: float | None = DEFAULT_TIMEOUT,
     ) -> None:
@@ -107,6 +109,7 @@ class LlmAgent:
         self._search = search
         self._resolve_audio = resolve_audio
         self._lyrics = lyrics
+        self._lyrics_fallback = lyrics_fallback
         self._model_timeout = model_timeout
 
     async def run_turn(self, message: str, chat: dict[str, Any]) -> AgentReply:
@@ -121,6 +124,7 @@ class LlmAgent:
             search=self._search,
             resolve_audio=self._resolve_audio,
             lyrics=self._lyrics,
+            lyrics_fallback=self._lyrics_fallback,
         )
         chat[STATE_KEY] = context.model_dump(mode="json")
         if result.kind == "ready" and result.plan is not None:

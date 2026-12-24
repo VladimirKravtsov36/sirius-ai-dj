@@ -228,3 +228,73 @@ async def test_relyrics_choice_continuation_sends_second_request(tmp_path, anyio
     assert "Замени слова в Demo" in prompts[1]
     assert ORIGINAL_TEXT in prompts[1]
     assert len(prompts) == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("scenario", [
+    "recognize", "choice", "failed", "supplied", "cached", "catalog", "broken_cache",
+])
+async def test_relyrics_original_before_rewrite(settings, fake_ace, monkeypatch, data_root, scenario):
+    """Проверяем путь от выбора записи до payload ACE-Step через настоящий LyricsService."""
+    from types import SimpleNamespace
+
+    from ravix.catalog import Catalog
+    from ravix.lyrics import LyricsService, TranscriptionError
+    from tests.test_lyrics_fallback import CORRECTED, FakeCorrector, FakeTranscriber
+
+    settings.agent_mode = "llm"
+    storage = Storage(data_root)
+    storage.save_track("ya-demo-1", make_wav(), {"title": "Demo"})
+    if scenario == "cached":
+        storage.save_asr_lyrics("ya-demo-1", CORRECTED, "raw", {})
+    elif scenario == "catalog":
+        storage.save_lyrics("ya-demo-1", ORIGINAL_TEXT)
+    elif scenario == "broken_cache":
+        track = storage.get_track("ya-demo-1")
+        (track.audio_path.parent / "lyrics.asr.txt").write_bytes(b"\xff")
+    error = TranscriptionError("Ошибка Whisper") if scenario == "failed" else None
+    transcriber = FakeTranscriber(error=error)
+    corrector = FakeCorrector()
+    service = LyricsService(storage, transcriber=transcriber, corrector=corrector)
+    matches = [TrackMatch("demo:1", "Demo", None, ("Demo",), None, 100_000)]
+    if scenario == "choice":
+        matches.append(TrackMatch("demo:2", "Demo Live", None, ("Demo",), None, 101_000))
+    monkeypatch.setattr(Catalog, "search", lambda self, query: matches)
+    prompts = []
+    first = {"action": "ready", "operation": "relyrics_by_text", "source_query": "Demo"}
+    if scenario == "supplied":
+        first["lyrics"] = MODIFIED_TEXT
+    model = _model_with_prompts(prompts, [
+        first, {"action": "ready", "operation": "relyrics_by_text", "lyrics": MODIFIED_TEXT},
+    ])
+    monkeypatch.setattr("ravix.agent.llm.load_models", lambda required: SimpleNamespace(
+        primary=model, fallback=None, timeout=5))
+    async with drive_app(settings, fake_ace, monkeypatch, lyrics_service=service) as client:
+        await login_async(client)
+        chat_id = await make_chat_async(client)
+        request = "Замени слова в Demo на текст про Сириус"
+        if scenario == "supplied":
+            request += " " + MODIFIED_TEXT
+        response = await client.post("/turns", json={"chat_id": chat_id, "message": request})
+        if scenario == "choice":
+            assert response.json()["events"][-1]["choices"]
+            assert not transcriber.calls
+            response = await client.post("/turns", json={"chat_id": chat_id, "message": "1"})
+        assert response.status_code == 200
+        chat = response.json()
+        if scenario in ("failed", "broken_cache"):
+            assert chat["events"][-1]["status"] == "lyrics_failed"
+            assert chat["events"][-1]["src_track_id"] == "ya-demo-1"
+            assert len(prompts) == 1 and not fake_ace.release_payloads
+            return
+        assert chat["active_job"]["status"] == "running"
+        assert len(transcriber.calls) == len(corrector.calls) == int(scenario in ("recognize", "choice"))
+        if scenario == "supplied":
+            assert len(prompts) == 1
+        else:
+            original = ORIGINAL_TEXT if scenario == "catalog" else CORRECTED
+            assert len(prompts) == 2 and original in prompts[1] and request in prompts[1]
+            assert storage.get_lyrics("ya-demo-1") == original
+        await wait_release_async(fake_ace)
+        assert fake_ace.release_payloads[0]["lyrics"] == MODIFIED_TEXT
+        assert (await wait_job_async(client, chat["active_job"]["job_id"]))["status"] == "done"

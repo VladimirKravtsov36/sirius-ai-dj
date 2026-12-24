@@ -34,6 +34,13 @@ from .acestep_client import AceStepClient
 from .agent import Agent, AgentReply, StubAgent
 from .agent.llm import build_llm_agent
 from .jobs import JobManager, POLL_INTERVAL_S
+from .lyrics import (
+    DEFAULT_WHISPER_MODEL,
+    FasterWhisperTranscriber,
+    LyricsService,
+    LyricsUnavailable,
+    build_default_corrector,
+)
 from .sessions import COOKIE_MAX_AGE_S, COOKIE_NAME, Sessions
 from .storage.files import Storage, new_id
 
@@ -45,6 +52,13 @@ DEFAULT_ACE_URL = "http://127.0.0.1:18002"
 ACE_KEY_FILE = Path("/opt/ace-team/key")
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.environ.get(name)
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() not in {"0", "false", "no", "off", "нет"}
+
+
 @dataclass
 class Settings:
     data_root: str = DEFAULT_DATA_ROOT
@@ -54,6 +68,14 @@ class Settings:
     tmp_root: str = "/tmp"
     poll_interval: float = POLL_INTERVAL_S
     agent_mode: str = "auto"
+    # Автоматический текст песни, если его нет в Яндекс Музыке.
+    lyrics_fallback: bool = True
+    lyrics_correction: bool = True
+    whisper_model: str = DEFAULT_WHISPER_MODEL
+    whisper_device: str = "cuda"
+    whisper_compute_type: str = "float16"
+    whisper_model_dir: str = "/workspace/models/whisper"
+    whisper_language: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -61,13 +83,22 @@ class Settings:
         key = os.environ.get("ACESTEP_API_KEY", "")
         if not key and ACE_KEY_FILE.is_file():
             key = ACE_KEY_FILE.read_text(encoding="utf-8").strip()
+        data_root = os.environ.get("RAVIX_DATA", DEFAULT_DATA_ROOT)
+        default_model_dir = str(Path(data_root).parent / "models" / "whisper")
         return cls(
-            data_root=os.environ.get("RAVIX_DATA", DEFAULT_DATA_ROOT),
+            data_root=data_root,
             password=os.environ.get("RAVIX_PASSWORD", ""),
             ace_url=os.environ.get("ACESTEP_URL", DEFAULT_ACE_URL),
             ace_key=key,
             tmp_root=os.environ.get("RAVIX_TMP", "/tmp"),
             agent_mode=os.environ.get("RAVIX_AGENT", "auto"),
+            lyrics_fallback=_env_bool("LYRICS_FALLBACK_ENABLED", True),
+            lyrics_correction=_env_bool("LYRICS_CORRECTION_ENABLED", True),
+            whisper_model=os.environ.get("LYRICS_WHISPER_MODEL", DEFAULT_WHISPER_MODEL),
+            whisper_device=os.environ.get("LYRICS_WHISPER_DEVICE", "cuda"),
+            whisper_compute_type=os.environ.get("LYRICS_WHISPER_COMPUTE_TYPE", "float16"),
+            whisper_model_dir=os.environ.get("LYRICS_WHISPER_MODEL_DIR", default_model_dir),
+            whisper_language=os.environ.get("LYRICS_WHISPER_LANGUAGE", ""),
         )
 
 
@@ -96,7 +127,35 @@ def _load_dotenv() -> None:
         os.environ.setdefault(key.strip(), value.strip())
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+class OriginalLyricsError(Exception):
+    """Связывает сбой распознавания с записью до появления плана генерации."""
+
+    def __init__(self, track_id: str, error: LyricsUnavailable) -> None:
+        super().__init__(str(error))
+        self.track_id = track_id
+        self.error = error
+
+
+def build_lyrics_service(settings: Settings, storage: Storage) -> LyricsService:
+    """Собрать автоматический сервис текста: Whisper large-v3 + LLM-коррекция."""
+    transcriber = None
+    if settings.lyrics_fallback:
+        transcriber = FasterWhisperTranscriber(
+            settings.whisper_model,
+            device=settings.whisper_device,
+            compute_type=settings.whisper_compute_type,
+            model_dir=settings.whisper_model_dir or None,
+            language=settings.whisper_language or None,
+        )
+    corrector = build_default_corrector() if (
+        settings.lyrics_fallback and settings.lyrics_correction
+    ) else None
+    return LyricsService(storage, transcriber=transcriber, corrector=corrector)
+
+
+def create_app(
+    settings: Settings | None = None, *, lyrics_service: LyricsService | None = None
+) -> FastAPI:
     settings = settings or Settings.from_env()
     if not settings.password:
         raise RuntimeError("RAVIX_PASSWORD не задан")
@@ -105,9 +164,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     storage = Storage(settings.data_root)
     sessions = Sessions(settings.password, Path(settings.data_root) / "sessions")
-    # LLM-агент при наличии ключей моделей, иначе детерминированная заглушка.
-    agent: Agent = build_llm_agent(settings, storage) or StubAgent()
     ace = AceStepClient(settings.ace_url, settings.ace_key)
+    lyrics_service = lyrics_service or build_lyrics_service(settings, storage)
+    launch_lock = asyncio.Lock()
 
     # Снимок хранит весь чат. Два хода, параллельная загрузка и завершение
     # фоновой задачи должны последовательно читать и обновлять один снимок.
@@ -154,6 +213,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     jobs = JobManager(storage, ace, on_finish, tmp_root=settings.tmp_root,
                       poll_interval=settings.poll_interval)
+
+    async def recognize_original(track_id: str) -> str:
+        # Распознавание делит GPU с генерацией. На время переписывания слов
+        # моделью блокировку освобождаем, при запуске _launch проверит её снова.
+        async with launch_lock:
+            if jobs.busy():
+                raise HTTPException(409, "Сервер занят — генерация выполняется, повторите позже")
+            track = storage.get_track(track_id)
+            if track is None:
+                raise HTTPException(422, f"Запись {track_id} недоступна")
+            try:
+                return await lyrics_service.ensure_lyrics(track)
+            except LyricsUnavailable as exc:
+                raise OriginalLyricsError(track_id, exc) from exc
+
+    agent: Agent = build_llm_agent(settings, storage, recognize_original) or StubAgent()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -424,6 +499,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(422, f"Аудио версии {number} недоступно")
         return audio_id
 
+    def _lyrics_failed(sid: str, chat: dict[str, Any], track_id: str,
+                       error: LyricsUnavailable) -> dict[str, Any]:
+        LOGGER.warning("Текст для %s не получен: %s", track_id, error)
+        _append(chat, {"type": "cover", "status": "lyrics_failed",
+                       "reason": error.reason, "text": str(error),
+                       "src_track_id": track_id, "original_audio_id": track_id,
+                       **_song_info(track_id)})
+        storage.save_chat(sid, chat["id"], chat)
+        return _view(chat)
+
     async def _turn(sid: str, chat: dict[str, Any], message: str,
                     player_version: Any = None) -> dict[str, Any]:
         edit_audio_id = (_version_audio_id(chat, player_version)
@@ -433,22 +518,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # (ревью: «передать её контекст агенту»).
             chat["player_version"] = {"number": int(player_version),
                                       "audio_id": edit_audio_id}
-        pending = chat.get("pending_request")
-        if pending and not message.casefold().startswith(("cover", "relyrics")):
-            # Текст прислал пользователь — продолжаем сохранённый план без LLM.
-            plan = dict(pending["plan"])
-            src_id = plan["src_track_id"]
-            if plan.get("operation") == "relyrics_by_text":
-                # В relyrics присланный текст — это НОВЫЕ слова, а не текст
-                # исходника: идут в план с приоритетом, каталог не трогаем.
-                plan["lyrics"] = message
-            else:
-                storage.save_lyrics(src_id, message, sid)
-            chat.pop("pending_request", None)
-            plan = _with_reference_fallback(plan)
+        # Старые чаты могли сохранить pending_request от needs_input: теперь
+        # текст получается автоматически, ожидание ввода пользователя убираем.
+        chat.pop("pending_request", None)
+        try:
+            reply: AgentReply = await agent.run_turn(message, chat)
+        except OriginalLyricsError as exc:
             _append(chat, {"type": "user", "text": message})
-            return await _launch(sid, chat, plan)
-        reply: AgentReply = await agent.run_turn(message, chat)
+            return _lyrics_failed(sid, chat, exc.track_id, exc.error)
         _append(chat, {"type": "user", "text": message})
         if reply.kind != "cover_plan" or reply.plan is None:
             event = {"type": "assistant", "text": reply.text or ""}
@@ -496,31 +573,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     async def _launch(sid: str, chat: dict[str, Any], plan: dict[str, Any],
                       edit_audio_id: str | None = None) -> dict[str, Any]:
+        # Подготовка текста (Whisper) и постановка задачи сериализуются: пока
+        # первый запрос распознаёт текст, второй ждёт и затем получает 409,
+        # если генерация уже запущена.
+        async with launch_lock:
+            return await _launch_locked(sid, chat, plan, edit_audio_id)
+
+    async def _launch_locked(sid: str, chat: dict[str, Any], plan: dict[str, Any],
+                             edit_audio_id: str | None = None) -> dict[str, Any]:
         if jobs.busy():
             raise HTTPException(409, "Сервер занят — генерация выполняется, повторите позже")
         src, ref = _resolve_tracks(chat, plan)
-        # Новые слова из плана (relyrics) приоритетнее каталога: пользователь
-        # прислал замену — текст исходника в генерацию не попадает (ревью P1).
-        lyrics = plan.get("lyrics") or storage.get_lyrics(plan["src_track_id"], sid)
         song = _song_info(src.track_id)
-        # Новые слова из плана (relyrics) приоритетнее каталога: пользователь
-        # прислал замену — текст исходника в генерацию не попадает (ревью P1).
-        # Для relyrics без слов в плане каталог не подставляем: иначе в
-        # генерацию уйдёт оригинальный текст как «новый».
         if plan.get("operation") == "relyrics_by_text":
-            lyrics = plan.get("lyrics")
+            # Агент уже подготовил новые слова. Оригинал в генерацию не подставляем.
+            lyrics = (plan.get("lyrics") or "").strip() or None
+            if lyrics is None:
+                raise HTTPException(422, "Для relyrics_by_text нужен новый текст песни")
         else:
-            lyrics = plan.get("lyrics") or storage.get_lyrics(plan["src_track_id"], sid)
-        if lyrics is None:
-            # needs_input: план сохранён, ждём текст в чате без нового вызова агента.
-            chat["pending_request"] = {"plan": plan, "reason": "lyrics_missing"}
-            _append(chat, {"type": "cover", "status": "needs_input",
-                           "reason": "lyrics_missing",
-                           "text": "У меня нет слов этой песни. Вставьте текст сообщением.",
-                           "src_track_id": plan["src_track_id"],
-                           "original_audio_id": plan["src_track_id"], **song})
-            storage.save_chat(sid, chat["id"], chat)
-            return _view(chat)
+            try:
+                lyrics = await lyrics_service.ensure_lyrics(src)
+            except LyricsUnavailable as exc:
+                return _lyrics_failed(sid, chat, src.track_id, exc)
+        if jobs.busy():
+            raise HTTPException(409, "Сервер занят — генерация выполняется, повторите позже")
         # Правка выбранной версии (ревью P1): исходник — WAV этой версии,
         # маркер сохраняется в плане/рецепте.
         src_path = src.audio_path

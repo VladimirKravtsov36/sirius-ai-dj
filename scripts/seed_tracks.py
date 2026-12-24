@@ -1,8 +1,8 @@
 """Сеялка тестовых треков вместо каталога Яндекс Музыки (стык с Аней).
 
 Кладёт в {data_root}/tracks/{id}/: audio.wav (синус/аккорды), metadata.json,
-опционально lyrics.txt. Трек без текста эмулирует «в каталоге нет слов»
-(сценарий needs_input).
+опционально lyrics.txt. Трек без текста проверяет автоматический fallback:
+Whisper → LLM → ACE-Step.
 
 Примеры:
   python scripts/seed_tracks.py --data-root /workspace/ravix

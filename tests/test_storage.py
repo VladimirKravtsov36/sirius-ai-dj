@@ -48,10 +48,25 @@ def test_track_and_lyrics(tmp_path):
 
     storage.save_lyrics("trk-1", "слова каталога")
     assert storage.get_lyrics("trk-1") == "слова каталога"
-    # пользовательский текст с sid в ключе приоритетнее каталога
-    storage.save_lyrics("trk-1", "текст пользователя", sid="sid9")
-    assert storage.get_lyrics("trk-1", sid="sid9") == "текст пользователя"
-    assert storage.get_lyrics("trk-1", sid="sid8") == "слова каталога"
+    # Старый пользовательский файл из needs_input игнорируется: пользователь
+    # больше не участвует в получении исходного текста.
+    (tmp_path / "data" / "tracks" / "trk-1" / "lyrics-sid9.txt").write_text(
+        "текст пользователя", encoding="utf-8")
+    assert storage.get_lyrics("trk-1") == "слова каталога"
+
+
+def test_asr_lyrics_fallback_and_priority(tmp_path):
+    storage = Storage(tmp_path / "data")
+    storage.save_track("trk-1", make_wav(), {"title": "Demo", "language": "en"})
+    storage.save_asr_lyrics("trk-1", "ASR corrected", "ASR raw",
+                            {"source": "whisper+llm", "model": "test"})
+    assert storage.get_lyrics("trk-1") == "ASR corrected"
+    assert (tmp_path / "data" / "tracks" / "trk-1" / "lyrics.asr.raw.txt"
+            ).read_text(encoding="utf-8") == "ASR raw"
+    assert storage.get_asr_lyrics_metadata("trk-1")["model"] == "test"
+    # Текст Яндекса всегда приоритетнее автоматического.
+    storage.save_lyrics("trk-1", "слова каталога")
+    assert storage.get_lyrics("trk-1") == "слова каталога"
 
 
 def test_generation_lifecycle(tmp_path):

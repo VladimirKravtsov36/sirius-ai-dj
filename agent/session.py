@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel, Field, field_validator
@@ -17,6 +17,7 @@ from .outputs import AgentDecision, AudioRef, Operation, PendingChoice, PendingP
 SearchFn = Callable[[str], Sequence[TrackMatch]]
 ResolverFn = Callable[..., AudioRef]
 LyricsFn = Callable[[str], str | None]
+LyricsFallback = Callable[[str], Awaitable[str]]
 
 
 class ConversationContext(BaseModel):
@@ -52,6 +53,7 @@ class AgentDeps:
     search_calls: list[str] = field(default_factory=list)
     resolve_calls: list[str] = field(default_factory=list)
     reference_candidates: list[TrackOption] | None = None
+    lyrics_fallback: LyricsFallback | None = None
 
 
 _NUMBER_WORDS = {

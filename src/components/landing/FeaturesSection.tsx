@@ -1,3 +1,10 @@
+/** Три направления сервиса — по пластинке на каждое. */
+const MODES = [
+  { mark: 'РЕМИКС', label: 'Создание ремиксов' },
+  { mark: 'КОВЕР', label: 'Каверы' },
+  { mark: 'ТЕКСТ', label: 'Изменение текста песни' },
+];
+
 /** Секция «О сервисе»: горизонтальная витрина возможностей + как пользоваться. */
 
 import { memo, useEffect, useRef } from 'react';
@@ -109,25 +116,20 @@ export const FeaturesSection = memo(function FeaturesSection() {
           <span>←</span> ПРОКРУТИ, ЧТОБЫ ОТКРЫТЬ ВСЕ ВОЗМОЖНОСТИ <span>→</span>
         </div>
         </div>
-        <div className="ravix-how">
-          <div>
-            <div className="ravix-info-kicker">НАЧАТЬ ПРОСТО</div>
-            <h2>Как пользоваться RAVIX</h2>
+        <div className="ravix-modes">
+          <div className="ravix-info-kicker">ЧТО МОЖНО УЖЕ СЕГОДНЯ</div>
+          <h2>Что можно уже сегодня</h2>
+          <div className="ravix-modes-grid">
+            {MODES.map((mode) => (
+              <figure className="ravix-mode" key={mode.mark}>
+                <div className="ravix-mode-disc">
+                  <span className="ravix-mode-shine" aria-hidden="true" />
+                  <span className="ravix-mode-label">{mode.mark}</span>
+                </div>
+                <figcaption>{mode.label}</figcaption>
+              </figure>
+            ))}
           </div>
-          <ol>
-            <li>
-              <b>Опиши свой вайб.</b> Напиши жанр, настроение, артистов или песни, которые хочешь
-              объединить.
-            </li>
-            <li>
-              <b>Обсуди результат с ИИ-диджеем.</b> Уточняй детали и проси изменить звучание или
-              отдельные моменты.
-            </li>
-            <li>
-              <b>Слушай и сохраняй.</b> Когда микс будет готов, его можно сохранить в коллекцию и
-              вернуться к нему позже.
-            </li>
-          </ol>
         </div>
       </div>
     </section>

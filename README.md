@@ -6,6 +6,30 @@
 
 ---
 
+# Полная интеграция (ветка `agent-integration`)
+
+Сервер RAVIX (FastAPI) + собранный сайт + агент (OpenRouter) + Яндекс Музыка + ACE-Step — одним процессом.
+
+```bash
+pip install -r requirements.txt
+npm install && npm run build      # собирает dist/ — сервер отдаёт его на GET /
+
+# переменные окружения (или файл .env рядом с запуском — читается автоматически):
+#   RAVIX_PASSWORD=пароль        (обязателен — его спрашивает сайт при входе)
+#   ACESTEP_URL=http://127.0.0.1:18002
+#   RAVIX_DATA=./ravix-data      (по умолчанию /workspace/ravix — путь для RunPod)
+#   RAVIX_HOST=0.0.0.0  RAVIX_PORT=8010
+#   OPENROUTER_API_KEY=...  YANDEX_MUSIC_TOKEN=...   (без них — режим заглушки)
+python -m ravix.main              # сайт и API на одном порту
+```
+
+Вход: cookie-сессия; если браузер не хранит cookie (iframe-предпросмотр,
+строгая приватность), пароль автоматически дублируется заголовком — повторные
+запросы пароль не спрашивают. Неверный пароль — сообщение «Неверный пароль
+сервера».
+
+---
+
 # RAVIX — Premium AI Music Studio
 
 Тёмное музыкальное веб-приложение с ИИ-диджеем: лендинг с виниловым hero,

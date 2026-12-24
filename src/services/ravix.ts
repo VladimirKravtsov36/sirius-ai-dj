@@ -36,6 +36,20 @@ export class RavixUnauthorized extends Error {
   }
 }
 
+/** Пароль в base64: заголовок HTTP принимает только ASCII (кириллица валидна). */
+function passwordHeader(password: string): string {
+  try {
+    const bytes = new TextEncoder().encode(password);
+    let binary = '';
+    bytes.forEach((b) => {
+      binary += String.fromCharCode(b);
+    });
+    return btoa(binary);
+  } catch {
+    return '';
+  }
+}
+
 /** Ошибка API со статусом: 404 — чат/задача не найдены (например, смена сессии). */
 export class RavixApiError extends Error {
   status: number;
@@ -70,12 +84,19 @@ function detailOf(body: unknown): string {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const password = storedPassword();
   let res: Response;
   try {
     res = await fetch(apiUrl + path, {
       credentials: 'same-origin',
       ...init,
-      headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+      headers: {
+        'Content-Type': 'application/json',
+        // Cookie браузер может не хранить (iframe-предпросмотр, приватность) —
+        // дублируем вход заголовком: сервер принимает cookie ИЛИ пароль.
+        ...(password ? { 'X-Ravix-Password': passwordHeader(password) } : {}),
+        ...(init?.headers || {}),
+      },
     });
   } catch {
     throw new Error('Сервер недоступен — проверьте соединение.');

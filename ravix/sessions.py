@@ -8,6 +8,7 @@ Cookie живёт 90 дней у клиента, поэтому сервер о�
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import re
 import secrets
@@ -18,6 +19,11 @@ COOKIE_NAME = "ravix"
 COOKIE_MAX_AGE_S = 90 * 24 * 3600  # 90 дней
 
 _SAFE_SID = re.compile(r"^[0-9a-f]{32}$")
+
+
+def sid_for_password(password: str) -> str:
+    """Стабильный sid по паролю (без cookie): один пароль — одно пространство чатов."""
+    return hashlib.sha256(password.encode("utf-8")).hexdigest()[:32]
 
 
 class Sessions:

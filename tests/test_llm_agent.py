@@ -157,6 +157,11 @@ class TestReferencePick:
 class TestStartup:
     """Запуск приложения с реальным агентом без подмен build_llm_agent (ревью P0)."""
 
+    @pytest.fixture(autouse=True)
+    def isolated_config(self, monkeypatch):
+        for name in ("OPENROUTER_API_KEY", "LLM_PROVIDER", "LLM_MODEL", "LLM_FALLBACK_MODEL", "LLM_TIMEOUT"):
+            monkeypatch.delenv(name, raising=False)
+
     def test_llm_mode_with_key_builds_catalog_agent(self, data_root, monkeypatch):
         from ravix.agent.llm import LlmAgent, build_llm_agent
         from ravix.storage.files import Storage
@@ -166,6 +171,9 @@ class TestStartup:
                                         ace_url="http://ace.test", ace_key="", agent_mode="llm")
         agent = build_llm_agent(settings, Storage(data_root))
         assert isinstance(agent, LlmAgent)
+        assert agent._model.model_name == "google/gemini-3.8-flash"
+        assert agent._fallback.model_name == "nvidia/nemotron-3.5-super-vl:free"
+        assert agent._model_timeout == 20
 
     def test_llm_mode_app_serves(self, data_root, monkeypatch):
         """create_app с RAVIX_AGENT=llm и ключом: без ModuleNotFoundError."""

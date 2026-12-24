@@ -10,7 +10,8 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 from agent import ConversationContext, run_turn
 from agent.outputs import AudioRef, Operation
-from agent.providers import ZAI_BASE_URL, select_model
+from agent.providers import ZAI_BASE_URL
+from agent.runtime import load_models
 from yandex_music_search import TrackMatch
 
 
@@ -43,7 +44,7 @@ class ZaiProviderTests(unittest.IsolatedAsyncioTestCase):
             })
 
         env = {
-            "ZAI_API_KEY": "test-zai-key", "ZAI_MODEL": "test-default",
+            "ZAI_API_KEY": "test-zai-key", "LLM_PROVIDER": "zai", "LLM_MODEL": "test-model-override",
             "GEMINI_API_KEY": "test-other-key", "GEMINI_MODEL": "test-other-model",
         }
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http_client:
@@ -52,7 +53,7 @@ class ZaiProviderTests(unittest.IsolatedAsyncioTestCase):
                 patch("pydantic_ai.providers.openai.OpenAIProvider",
                       side_effect=lambda **kwargs: OpenAIProvider(http_client=http_client, **kwargs)),
             ):
-                model = select_model(provider="zai", model_name="test-model-override")
+                model = load_models().primary
                 result = await run_turn(
                     "Make Demo jazzy.", ConversationContext(), model=model,
                     search=lambda query: [TrackMatch("test:1", "Demo", None, ("Demo",), None, 1_000)],

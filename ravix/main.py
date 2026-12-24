@@ -50,6 +50,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        _load_dotenv()
         key = os.environ.get("ACESTEP_API_KEY", "")
         if not key and ACE_KEY_FILE.is_file():
             key = ACE_KEY_FILE.read_text(encoding="utf-8").strip()
@@ -69,6 +70,23 @@ def detect_vocal_language(lyrics: str, metadata: dict[str, Any]) -> str:
     if len(lang) == 2:
         return lang
     return "ru" if CYRILLIC.search(lyrics or "") else "en"
+
+
+def _load_dotenv() -> None:
+    """KEY=VALUE из .env рядом с запуском — в окружение, не затирая явное.
+
+    `python -m ravix.main` сам .env не читает, а .env.example описывает
+    именно файл; без этого переменные «в файле» молча не действуют.
+    """
+    env_file = Path(".env")
+    if not env_file.is_file():
+        return
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip())
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -130,11 +148,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="AI DJ RAVIX", version="0.1.0", lifespan=lifespan)
 
     # --- вход и сессии ----------------------------------------------------
-    def require_sid(request: Request) -> str:
+    def require_sid(request: Request, allow_query: bool = False) -> str:
+        """Сессия из cookie или токена X-Ravix-Session (Bearer тоже принимается).
+
+        Пароль в заголовке не принимается: каждый /login выдаёт свой sid-токен,
+        поэтому общий sid по паролю больше не смешивает чаты разных браузеров.
+        Для /audio токен можно передать в ?session= — <audio> и ссылка
+        скачивания заголовки не отправляют.
+        """
         sid = request.cookies.get(COOKIE_NAME)
-        if not sessions.valid(sid):
-            raise HTTPException(401, "Требуется вход")
-        return sid
+        if sessions.valid(sid):
+            return sid
+        token = request.headers.get("X-Ravix-Session") or ""
+        if not token and (auth := request.headers.get("Authorization", "")).startswith("Bearer "):
+            token = auth[len("Bearer "):]
+        if sessions.valid(token):
+            return token
+        if allow_query:
+            query_token = request.query_params.get("session") or ""
+            if sessions.valid(query_token):
+                return query_token
+        raise HTTPException(401, "Требуется вход")
 
     def _own_chat(sid: str, chat_id: str) -> dict[str, Any]:
         _check_id(chat_id)
@@ -143,7 +177,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "Чат не найден")
         return chat
 
+    def _song_info(track_id: Any) -> dict[str, Any]:
+        """Название и исполнители исходной записи для событий cover."""
+        if not isinstance(track_id, str) or not track_id:
+            return {}
+        try:
+            track = storage.get_track(track_id)
+        except ValueError:
+            return {}
+        if track is None:
+            return {}
+        title = str(track.metadata.get("title") or "").strip()
+        raw_artists = track.metadata.get("artists")
+        artists = ([str(a).strip() for a in raw_artists if str(a).strip()]
+                   if isinstance(raw_artists, list) else [])
+        return {"title": title, "artists": artists} if title else {}
+
     def _view(chat: dict[str, Any]) -> dict[str, Any]:
+        # В старых событиях cover названия песни нет — добираем из каталога
+        # по исходному треку, чтобы плеер показывал название, а не текст запроса.
+        for event in chat.get("events", []):
+            if event.get("type") == "cover" and not event.get("title"):
+                track_id = event.get("src_track_id") or event.get("original_audio_id")
+                event.update(_song_info(track_id))
         return {"id": chat["id"], "title": chat.get("title", "Новый чат"),
                 "updated": chat.get("updated", 0), "events": chat.get("events", []),
                 "active_job": chat.get("active_job")}
@@ -158,7 +214,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sid = sessions.login(str(body.get("password", "")))
         if sid is None:
             raise HTTPException(401, "Неверный пароль")
-        response = JSONResponse({"ok": True})
+        response = JSONResponse({"ok": True, "session": sid})
         response.set_cookie(COOKIE_NAME, sid, max_age=COOKIE_MAX_AGE_S,
                             httponly=True, samesite="lax", path="/")
         return response
@@ -335,6 +391,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Новые слова из плана (relyrics) приоритетнее каталога: пользователь
         # прислал замену — текст исходника в генерацию не попадает (ревью P1).
         lyrics = plan.get("lyrics") or storage.get_lyrics(plan["src_track_id"], sid)
+        song = _song_info(src.track_id)
+        # Новые слова из плана (relyrics) приоритетнее каталога: пользователь
+        # прислал замену — текст исходника в генерацию не попадает (ревью P1).
+        # Для relyrics без слов в плане каталог не подставляем: иначе в
+        # генерацию уйдёт оригинальный текст как «новый».
+        if plan.get("operation") == "relyrics_by_text":
+            lyrics = plan.get("lyrics")
+        else:
+            lyrics = plan.get("lyrics") or storage.get_lyrics(plan["src_track_id"], sid)
         if lyrics is None:
             # needs_input: план сохранён, ждём текст в чате без нового вызова агента.
             chat["pending_request"] = {"plan": plan, "reason": "lyrics_missing"}
@@ -342,7 +407,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                            "reason": "lyrics_missing",
                            "text": "У меня нет слов этой песни. Вставьте текст сообщением.",
                            "src_track_id": plan["src_track_id"],
-                           "original_audio_id": plan["src_track_id"]})
+                           "original_audio_id": plan["src_track_id"], **song})
             storage.save_chat(sid, chat["id"], chat)
             return _view(chat)
         # Правка выбранной версии (ревью P1): исходник — WAV этой версии,
@@ -365,7 +430,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         _append(chat, {"type": "cover", "status": "running", "job_id": job.job_id,
                        "src_track_id": plan["src_track_id"],
-                       "original_audio_id": plan["src_track_id"]})
+                       "original_audio_id": plan["src_track_id"], **song})
         chat["active_job"] = {"job_id": job.job_id, "status": "running"}
         storage.save_chat(sid, chat["id"], chat)
         return _view(chat)
@@ -378,7 +443,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # --- аудио ------------------------------------------------------------
     @app.get("/audio/{audio_id}")
     async def audio(audio_id: str, request: Request, download: int = 0) -> Response:
-        sid = require_sid(request)
+        sid = require_sid(request, allow_query=True)
         _check_id(audio_id)
         path = _audio_path(audio_id, sid)
         if path is None:
@@ -416,16 +481,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # --- статика: собранный SPA (npm run build → dist/) или заглушка ------
     dist = Path(os.environ.get("RAVIX_DIST", Path(__file__).resolve().parents[1] / "dist"))
-    if dist.is_dir() and (dist / "index.html").is_file():
-        # Монтирование после явных маршрутов: /login, /chats, /turns, /audio
-        # остаются у API; остальное (/, /assets/*, favicon) — SPA.
-        app.mount("/", StaticFiles(directory=dist, html=True), name="spa")
 
     @app.get("/", response_class=HTMLResponse)
-    async def index() -> HTMLResponse:
+    async def index() -> Response:
         built = dist / "index.html"
         if built.is_file():
-            return FileResponse(built)
+            # index.html всегда перепроверяется: ассеты с хэшами в имени можно
+            # кэшировать, а вот сама страница — нет (иначе браузер сидит на
+            # старом бандле до жёсткого обновления).
+            return FileResponse(built, headers={"Cache-Control": "no-cache"})
         return HTMLResponse("<!doctype html><title>AI DJ RAVIX</title>"
                             "<h1>AI DJ RAVIX</h1><p>UI не собран: npm run build.</p>")
 
@@ -433,6 +497,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def ravix_js() -> PlainTextResponse:
         return PlainTextResponse("// Клиентский скрипт будет добавлен отдельно.\n",
                                  media_type="application/javascript")
+
+    # Монтирование самым последним: явные маршруты (/, /login, /chats, /turns,
+    # /audio, /ravix.js) приоритетнее; остальное (assets, favicon) — SPA.
+    if dist.is_dir() and (dist / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=dist, html=True), name="spa")
 
     return app
 

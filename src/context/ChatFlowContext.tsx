@@ -28,7 +28,7 @@ import * as ravix from '../services/ravix';
 import { isRavixMode } from '../services/ravix';
 import type { RavixChatView, RavixEvent } from '../services/ravix';
 import { rememberAudioUrl, releaseMessageAudio } from '../services/audioPlayer';
-import type { Song } from '../types';
+import type { MixAction, Song } from '../types';
 import { songLabel } from '../utils/format';
 import { usePlayerCore } from './PlayerContext';
 import { useUI } from './UIContext';
@@ -52,6 +52,8 @@ interface ChatFlowValue {
   sendPrompt(chatId: string): Promise<boolean>;
   /** Выбор песни из предложенного списка. */
   pickSong(song: Song): void;
+  mixAction(chatId: string, action: MixAction, label: string): void;
+  startMix(chatId: string, mixId: string): void;
   /** Черновик указанного чата (текст + вложение). */
   draft(chatId: string): ChatDraft;
   setDraftText(chatId: string, text: string): void;
@@ -171,7 +173,7 @@ function applyEvents(
     }
   }
 
-  chatStore.updateChatContext(chatId, { ravixSeen: events.length, ravixCoverDone: [...applied] });
+  chatStore.updateChatContext(chatId, { mixDraft: view.mix_draft ?? null, ravixSeen: events.length, ravixCoverDone: [...applied] });
   return view.active_job?.status === 'running';
 }
 
@@ -232,7 +234,7 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
 
   /** 404 — чат принадлежит другой сессии: отвязать и предложить новый. */
   const handleUnbound = useCallback((chatId: string) => {
-    chatStore.updateChatContext(chatId, { ravixChatId: null, ravixSeen: 0, ravixCoverDone: [] });
+    chatStore.updateChatContext(chatId, { ravixChatId: null, mixDraft: null, ravixSeen: 0, ravixCoverDone: [] });
     chatStore.addMessage(
       chatId,
       'bot',
@@ -381,8 +383,10 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
 
   /** RAVIX: ход через сервер и опрос, пока задача на GPU не завершится. */
   const askRavix = useCallback(
-    async (chatId: string, text: string, playerVersion?: number, files?: File[]) => {
-      ui.setStage(chatId, files ? 'uploading' : 'thinking');
+    async (chatId: string, text: string, playerVersion?: number, files?: File[], action?: MixAction) => {
+      const confirm = action?.kind === 'confirm' || /^(свести|сведи|соедини)$/i.test(text.trim()) &&
+        chatStore.getChat(chatId)?.context?.mixDraft?.slot === null;
+      ui.setStage(chatId, files ? 'uploading' : confirm ? 'crossfading' : 'thinking');
       try {
         const chat = chatStore.getChat(chatId);
         let rid = typeof chat?.context?.ravixChatId === 'string' ? chat.context.ravixChatId : null;
@@ -392,7 +396,7 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
         }
         const view = await call(() => files
           ? ravix.sendAudio(rid, files, text)
-          : ravix.sendTurn(rid, text, playerVersion));
+          : ravix.sendTurn(rid, text, playerVersion, action));
         if (files) {
           chatStore.addMessage(chatId, 'user', [text, files.map(f => f.name).join(' → ')].filter(Boolean).join('\n'));
           setDrafts(prev => {
@@ -402,11 +406,21 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
             return next;
           });
         }
-        ui.setStage(chatId, 'rendering');
         const running = applyEvents(chatId, view, playerRef.current);
-        if (running) await pollRavix(chatId, rid);
+        if (running) {
+          ui.setStage(chatId, 'rendering');
+          await pollRavix(chatId, rid);
+        }
       } catch (error) {
-        if (error instanceof ravix.RavixApiError && error.status === 404) {
+        if (error instanceof ravix.RavixApiError && error.status === 409 && action) {
+          const chat = chatStore.getChat(chatId);
+          const id = chat?.context?.ravixChatId;
+          if (typeof id === 'string') {
+            const updated = await call(() => ravix.getChat(id)).catch(() => null);
+            if (updated) applyEvents(chatId, updated, playerRef.current);
+          }
+          ui.notify('Карточка изменилась. Проверьте порядок треков.');
+        } else if (error instanceof ravix.RavixApiError && error.status === 404) {
           handleUnbound(chatId);
         } else {
           const message =
@@ -542,9 +556,24 @@ export function ChatFlowProvider({ children }: { children: ReactNode }) {
     [askDJ, askRavix, player, ravixReady, ui],
   );
 
+  const mixAction = useCallback((chatId: string, action: MixAction, label: string) => {
+    if (ui.pending[chatId] || chatStore.getChat(chatId)?.context?.mixDraft?.token !== action.token) return;
+    chatStore.addMessage(chatId, 'user', label);
+    void askRavix(chatId, label, undefined, undefined, action);
+  }, [askRavix, ui]);
+
+  const startMix = useCallback((chatId: string, mixId: string) => {
+    if (ui.pending[chatId] || chatStore.getActiveChatId() !== chatId) return;
+    const versions = chatStore.listMixes().filter(m => m.chatId === chatId && m.audioUrl);
+    const index = versions.findIndex(m => m.id === mixId);
+    if (index < 0) return;
+    chatStore.addMessage(chatId, 'user', 'Свести с другим треком: ' + versions[index].name);
+    void askRavix(chatId, 'Сведи этот трек', index + 1);
+  }, [askRavix, ui]);
+
   const value = useMemo<ChatFlowValue>(
-    () => ({ sendPrompt, pickSong, draft, setDraftText, setDraftFiles, deleteChat }),
-    [sendPrompt, pickSong, draft, setDraftText, setDraftFiles, deleteChat],
+    () => ({ sendPrompt, pickSong, mixAction, startMix, draft, setDraftText, setDraftFiles, deleteChat }),
+    [sendPrompt, pickSong, mixAction, startMix, draft, setDraftText, setDraftFiles, deleteChat],
   );
 
   return <ChatFlowContext.Provider value={value}>{children}</ChatFlowContext.Provider>;

@@ -27,7 +27,7 @@ async def test_track_choice_and_upload_keep_both_events(settings, fake_ace, monk
 
     monkeypatch.setattr(main, "build_llm_agent", lambda *args: WaitingAgent())
     # Тестируем ожидание хода и запись истории, без кодеков и обращения к каталогу.
-    monkeypatch.setattr(main, "prepare_attachments", lambda files: (b"audio", 1000))
+    monkeypatch.setattr(main, "prepare_attachments", lambda files: [(b"audio", 1000)])
     async with drive_app(settings, fake_ace, monkeypatch) as client:
         await login_async(client)
         chat = await make_chat_async(client)

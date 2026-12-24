@@ -16,7 +16,7 @@ import {
   toggleChatAudio,
   resolveAudioSrc,
 } from '../../services/audioPlayer';
-import type { AudioAttachment, ChatMessage, DJStage, Song } from '../../types';
+import type { AudioAttachment, ChatMessage, DJStage, Song, MixAction, MixDraft, MixTrack } from '../../types';
 import { formatDuration } from '../../utils/format';
 
 const GREETING = 'Привет! Добро пожаловать в RAVIX. 🎧 Скажите, какое звучание ищете, — и сделаем что-нибудь классное.';
@@ -44,7 +44,7 @@ export const ChatMessages = memo(function ChatMessages() {
         if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
       });
     }
-  }, [activeId, chat?.messages.length, stage]);
+  }, [activeId, chat?.messages.length, chat?.context?.mixDraft?.token, stage]);
 
   return (
     <div className="messages" id="messages" ref={boxRef}>
@@ -56,6 +56,9 @@ export const ChatMessages = memo(function ChatMessages() {
       {chat?.messages.map((message) => (
         <MessageRow key={message.id} message={message} latest={chat.messages[chat.messages.length - 1] === message} />
       ))}
+      {chat?.context?.mixDraft && (
+        <TransitionCard chatId={chat.id} data={chat.context.mixDraft} busy={!!stage} />
+      )}
       {stage && <DJStatusBubble stage={stage} />}
     </div>
   );
@@ -72,7 +75,7 @@ const DJStatusBubble = memo(function DJStatusBubble({ stage }: { stage: DJStage 
             <i />
             <i />
           </span>
-          {{ thinking: 'Обдумываю запрос…', mixing: 'Ищу треки…', rendering: 'Создаю новую версию…', uploading: 'Обрабатываю аудио…' }[stage]}
+          {{ crossfading: 'Свожу записи…', thinking: 'Обдумываю запрос…', mixing: 'Ищу треки…', rendering: 'Создаю новую версию…', uploading: 'Обрабатываю аудио…' }[stage]}
         </span>
       </div>
     </div>
@@ -96,6 +99,7 @@ const MessageRow = memo(function MessageRow({ message, latest }: { message: Chat
 /** Микс в ответе диджея: клик ставит его в общий плеер. */
 const MixChip = memo(function MixChip({ mixId }: { mixId: string }) {
   const { playing, currentMix, togglePlayMix, downloadMix } = usePlayerCore();
+  const { startMix } = useChatFlow();
   const ui = useUI();
   useChatState();
   const mix = chatStore.getMix(mixId);
@@ -113,6 +117,9 @@ const MixChip = memo(function MixChip({ mixId }: { mixId: string }) {
           <small>{version > 0 && 'Версия ' + version + ' · '}{formatDuration(mix.durationSec) || mix.source}</small>
         </span>
       </button>
+      {mix.audioUrl && mix.chatId && <button type="button" className="track-transition"
+        aria-label="Свести с другим треком" title="Свести с другим треком"
+        onClick={() => startMix(mix.chatId!, mix.id)}>⇄</button>}
       <button type="button" className="track-save" aria-pressed={mix.saved}
         title={mix.saved ? 'Убрать из коллекции' : 'Сохранить в коллекцию'}
         aria-label={mix.saved ? 'Убрать из коллекции' : 'Сохранить в коллекцию'}
@@ -207,3 +214,59 @@ const AudioCard = memo(function AudioCard({ audio, msgId }: { audio: AudioAttach
     </div>
   );
 });
+
+function trackMeta(track: MixTrack) {
+  return [track.version ? 'Версия ' + track.version : null, formatDuration(track.durationSec), track.chat]
+    .filter(Boolean).join(' · ');
+}
+
+function TransitionCard({ chatId, data, busy }: { chatId: string; data: MixDraft; busy: boolean }) {
+  const { mixAction } = useChatFlow();
+  const act = (kind: MixAction['kind'], label: string, index?: number) =>
+    mixAction(chatId, { token: data.token, kind, index }, label);
+  const ready = data.slot === null;
+  return (
+    <div className="msg bot">
+      <section className="transition-card" aria-label="Сведение двух треков" aria-busy={busy}>
+        <header><strong>Сведение</strong>
+          <button type="button" disabled={busy} onClick={() => act('cancel', 'Отмена')}
+            aria-label="Отменить сведение" title="Отменить сведение">×</button>
+        </header>
+        {data.tracks.map((track, i) => (
+          <button type="button" key={i} className="transition-track" disabled={busy}
+            onClick={() => track
+              ? act('replace', i === 0 ? 'Заменить первый трек' : 'Заменить второй трек', i)
+              : document.getElementById('chat-audio-input')?.click()}
+            aria-label={(track ? 'Заменить' : 'Прикрепить') + (i ? ' второй трек' : ' первый трек')}>
+            <span className="transition-index">{i + 1}</span>
+            <span><strong>{track?.title || (i ? 'Второй трек' : 'Первый трек')}</strong>
+              <small>{track ? trackMeta(track) : 'Прикрепить аудио'}</small>
+            </span>
+            <span aria-hidden="true">{track ? '↺' : '+'}</span>
+          </button>
+        ))}
+        <p aria-live="polite">{data.hint}</p>
+        {data.options.map((option, i) => (
+          <button type="button" className="transition-track" key={i} disabled={busy}
+            onClick={() => act('pick', option.title + ' · ' + trackMeta(option), i)}>
+            <span className="transition-index">{i + 1}</span>
+            <span><strong>{option.title}</strong><small>{trackMeta(option)}</small></span>
+            <span aria-hidden="true">›</span>
+          </button>
+        ))}
+        <footer>
+          {data.offer && <>
+            <button type="button" disabled={busy} onClick={() => act('cancel', 'Оставить как есть')}>Оставить как есть</button>
+            <button type="button" className="transition-submit" disabled={busy}
+              onClick={() => act('add', 'Добавить второй трек')}>Добавить второй</button>
+          </>}
+          {ready && <>
+            <button type="button" disabled={busy} onClick={() => act('swap', 'Поменять местами')}>⇅ Поменять местами</button>
+            <button type="button" className="transition-submit" disabled={busy}
+              onClick={() => act('confirm', 'Свести')}>Свести</button>
+          </>}
+        </footer>
+      </section>
+    </div>
+  );
+}

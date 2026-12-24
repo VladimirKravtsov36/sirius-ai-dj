@@ -53,7 +53,7 @@ export const Composer = memo(function Composer() {
         id="prompt"
         readOnly={busy && files.length > 0}
         autoComplete="off"
-        placeholder={files.length ? 'Подпись к аудио' : djBusy ? 'Напишите следующий запрос…' : 'Опишите, какой микс вы хотите…'}
+        placeholder={files.length ? 'Например: соедини с «Ночная линия»' : djBusy ? 'Напишите следующий запрос…' : 'Опишите, какой микс вы хотите…'}
         aria-label="Опишите свой микс"
         value={text}
         onChange={(e) => setDraftText(chatId, e.target.value)}
@@ -68,6 +68,7 @@ export const Composer = memo(function Composer() {
         <IconSend />
       </button>
       <input
+        id="chat-audio-input"
         ref={fileInputRef}
         type="file"
         multiple
@@ -98,7 +99,7 @@ export const Composer = memo(function Composer() {
           </button>
         </div>
         ))}
-        <small>{files.length === 2 ? 'Сведение в порядке вложений' : 'Добавьте второй файл для сведения'}</small>
+        <small>{files.length === 2 ? 'Порядок можно изменить перед сведением' : 'Добавьте второй файл для сведения'}</small>
       </div>}
     </form>
   );

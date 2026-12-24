@@ -28,6 +28,7 @@ export interface RavixEvent {
 
 /** Снимок чата ravix (ответы GET /chats/{id} и POST /turns). */
 export interface RavixChatView {
+  mix_draft?: import('../types').MixDraft | null;
   id: string;
   title?: string;
   updated?: number;
@@ -144,12 +145,14 @@ export async function sendTurn(
   chatId: string,
   message: string,
   playerVersion?: number,
+  mixAction?: import("../types").MixAction,
 ): Promise<RavixChatView> {
   return request('/turns', {
     method: 'POST',
     body: JSON.stringify({
       chat_id: chatId,
       message,
+      mix_action: mixAction,
       ...(typeof playerVersion === 'number' && playerVersion >= 1
         ? { player_version: playerVersion }
         : {}),

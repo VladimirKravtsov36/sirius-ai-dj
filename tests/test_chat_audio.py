@@ -48,6 +48,14 @@ def test_private_upload_and_two_file_mix(client, monkeypatch):
     pair = [("files", file), ("files", ("next.wav", silent_wav(), "audio/wav"))]
     response = client.post(endpoint, files=pair)
     assert response.status_code == 200, response.text
+    state = response.json()["mix_draft"]
+    assert [track["title"] for track in state["tracks"]] == ["source", "next"]
+    assert len([e for e in response.json()["events"] if e["type"] == "cover"]) == 1
+    confirm = {"chat_id": chat_id, "mix_action": {"kind": "confirm", "token": state["token"]}}
+    done = client.post("/turns", json=confirm)
+    assert done.status_code == 200, done.text
+    assert done.json()["mix_draft"] is None
+    assert client.post("/turns", json=confirm).status_code == 409
     events = client.get("/chats/" + chat_id).json()["events"]
     assert events[-1]["title"] == "source → next"
     assert events[-1]["result_audio_id"] != first["result_audio_id"]

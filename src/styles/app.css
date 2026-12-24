@@ -643,3 +643,65 @@ body.page-studio {
   .chat-track .chat-play { width: 32px; height: 32px; }
   .chat-track button:not(.chat-track-main) { min-width: 32px; }
 }
+
+/* Черновик перехода в текущем диалоге. */
+.messages .transition-card {
+  width: min(100%, 440px);
+  box-sizing: border-box;
+  background: linear-gradient(140deg, #332024, #20171c);
+  border: 1px solid #ffffff24;
+  border-radius: 18px;
+  padding: 14px;
+  color: var(--text);
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.transition-card header, .transition-card footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.transition-card p { color: #e2d5d5; font-size: 13px; line-height: 1.45; margin: 3px 0; }
+.transition-card button {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  border: 1px solid #ffffff2b;
+  border-radius: 12px;
+  min-height: 38px;
+  padding: 8px 12px;
+  background: #ffffff08;
+}
+.transition-card button:hover:not(:disabled) { background: #ff904922; border-color: var(--orange); }
+.transition-card button:disabled { opacity: .58; cursor: wait; }
+.transition-card button:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.transition-card header button { font-size: 22px; background: none; padding: 0; border: 0; width: 36px; }
+.transition-card .transition-track {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 22px;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  background: #110c1266;
+  padding: 10px;
+}
+.transition-track strong, .transition-track small { display: block; }
+.transition-track strong { font-size: 14px; }
+.transition-track small { margin-top: 4px; font-size: 12px; opacity: .72; line-height: 1.35; }
+.transition-track > span:last-child { color: var(--orange); font-size: 21px; }
+.transition-index {
+  border-radius: 50%;
+  color: var(--orange);
+  background: #ff9a541c;
+  text-align: center;
+  line-height: 28px;
+  font-weight: 700;
+}
+.transition-card footer:empty { display: none; }
+.transition-card footer button { font-size: 13px; font-weight: 600; flex: 1 1 auto; }
+.transition-card .transition-submit { background: var(--orange); color: #261318; }
+.transition-card .transition-submit:hover:not(:disabled) { background: #ffb978; }

@@ -93,7 +93,7 @@ class AceStepClient:
     def build_cover_payload(
         *,
         src_audio_path: str,
-        reference_audio_path: str,
+        reference_audio_path: str | None,
         prompt: str,
         lyrics: str,
         vocal_language: str,
@@ -103,18 +103,21 @@ class AceStepClient:
 
         `operation` — операция из плана агента (plan["operation"]).
         relyrics_by_text идёт через RELYRICS_PRESET (cover-nofsq, 0.7):
-        музыка source не меняется, заменяются только слова. Остальные
-        операции — стандартный COVER_PRESET.
+        музыка source не меняется, заменяются только слова, референса нет —
+        `reference_audio_path=None` исключает поле из payload. Остальные
+        операции — стандартный COVER_PRESET с двумя аудио.
         """
         preset = OPERATION_PRESETS.get(operation, COVER_PRESET)
-        return {
+        payload = {
             **preset,
             "src_audio_path": src_audio_path,
-            "reference_audio_path": reference_audio_path,
             "prompt": prompt,
             "lyrics": lyrics,
             "vocal_language": vocal_language,
         }
+        if reference_audio_path is not None:
+            payload["reference_audio_path"] = reference_audio_path
+        return payload
 
     async def release_cover(self, payload: dict) -> str:
         """Отправить cover-задачу, вернуть task_id."""

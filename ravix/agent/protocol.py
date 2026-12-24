@@ -19,12 +19,18 @@ from typing import Any, Protocol
 
 @dataclass(frozen=True)
 class CoverPlan:
-    """План кавера: две записи (ID из каталога) и английский промпт."""
+    """План кавера: две записи (ID из каталога) и английский промпт.
+
+    Для relyrics_by_text референса нет (reference_track_id=None), а в lyrics
+    лежит новый текст песни — музыка source остаётся без изменений.
+    """
 
     src_track_id: str
     prompt: str
-    reference_track_id: str
+    reference_track_id: str | None = None
     reference_candidates: tuple[str, ...] = field(default=())
+    operation: str = "cover"
+    lyrics: str | None = None
 
 
 @dataclass(frozen=True)

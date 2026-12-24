@@ -118,6 +118,10 @@ class LlmAgent:
         chat[STATE_KEY] = context.model_dump(mode="json")
         if result.kind == "ready" and result.plan is not None:
             plan = result.plan
+            if plan.operation is Operation.RELYRICS_BY_TEXT:
+                # Замена только слов: один исходник, без референса и подбора
+                # образца; новый текст уходит в план как есть.
+                return _cover_plan_reply(plan, None)
             if plan.operation.is_cover:
                 return await self._cover_reply(plan)
         return _text_reply(result)
@@ -148,13 +152,15 @@ class LlmAgent:
         return AgentReply(kind="reply", text=REFERENCE_REQUIRED)
 
 
-def _cover_plan_reply(plan, reference_id: str) -> AgentReply:
+def _cover_plan_reply(plan, reference_id: str | None) -> AgentReply:
     return AgentReply(
         kind="cover_plan",
         plan=CoverPlan(
             src_track_id=plan.source_id,
             prompt=(plan.caption or "")[:PROMPT_LIMIT],
             reference_track_id=reference_id,
+            operation=plan.operation.value,
+            lyrics=plan.lyrics,
         ),
     )
 

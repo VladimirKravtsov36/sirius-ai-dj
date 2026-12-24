@@ -16,6 +16,7 @@ class Operation(str, Enum):
     SEARCH = "search"
     RESTYLE_BY_TEXT = "restyle_by_text"
     RESTYLE_BY_REFERENCE = "restyle_by_reference"
+    RELYRICS_BY_TEXT = "relyrics_by_text"
     MIX_TRACKS = "mix_tracks"
 
     @property
@@ -24,11 +25,12 @@ class Operation(str, Enum):
 
     @property
     def needs_caption(self) -> bool:
-        return self not in {Operation.SEARCH, Operation.MIX_TRACKS}
+        return self not in {Operation.SEARCH, Operation.MIX_TRACKS, Operation.RELYRICS_BY_TEXT}
 
     @property
     def is_cover(self) -> bool:
-        return self in {Operation.RESTYLE_BY_TEXT, Operation.RESTYLE_BY_REFERENCE}
+        return self in {Operation.RESTYLE_BY_TEXT, Operation.RESTYLE_BY_REFERENCE,
+                        Operation.RELYRICS_BY_TEXT}
 
 
 class AskKind(str, Enum):
@@ -94,6 +96,21 @@ class EditPlan(BaseModel):
                 raise ValueError("mix_tracks требует reference_id.")
             if self.caption or self.lyrics or self.vocal_language or self.duration_s:
                 raise ValueError("mix_tracks не использует поля cover.")
+            return self
+
+        if self.operation is Operation.RELYRICS_BY_TEXT:
+            # Замена только слов: музыка source не меняется, поэтому caption и
+            # reference_id не нужны; обязателен именно новый текст песни.
+            if self.reference_id:
+                raise ValueError("relyrics_by_text не использует reference_id.")
+            if self.caption:
+                raise ValueError("relyrics_by_text не использует caption.")
+            if not self.lyrics:
+                raise ValueError("relyrics_by_text требует новый текст песни (lyrics).")
+            if not self.vocal_language:
+                raise ValueError("relyrics_by_text требует vocal_language.")
+            if self.duration_s is None:
+                raise ValueError("relyrics_by_text требует duration_s.")
             return self
 
         if not self.caption:
@@ -201,9 +218,18 @@ class AgentDecision(BaseModel):
     source_query: str | None = None
     reference_query: str | None = None
     caption: str | None = None
+    lyrics: str | None = None
     vocal_language: str | None = None
     reason: str | None = None
     ask_options: list[str] = Field(default_factory=list)
+
+    @field_validator("lyrics")
+    @classmethod
+    def normalize_lyrics(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = value.strip()
+        return text or None
 
     @field_validator("operation", mode="before")
     @classmethod

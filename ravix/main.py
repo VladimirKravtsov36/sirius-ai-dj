@@ -270,11 +270,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             chat["player_version"] = {"number": int(player_version),
                                       "audio_id": edit_audio_id}
         pending = chat.get("pending_request")
-        if pending and not message.casefold().startswith("cover"):
+        if pending and not message.casefold().startswith(("cover", "relyrics")):
             # Текст прислал пользователь — продолжаем сохранённый план без LLM.
             plan = dict(pending["plan"])
             src_id = plan["src_track_id"]
-            storage.save_lyrics(src_id, message, sid)
+            if plan.get("operation") == "relyrics_by_text":
+                # В relyrics присланный текст — это НОВЫЕ слова, а не текст
+                # исходника: идут в план с приоритетом, каталог не трогаем.
+                plan["lyrics"] = message
+            else:
+                storage.save_lyrics(src_id, message, sid)
             chat.pop("pending_request", None)
             plan = _with_reference_fallback(plan)
             _append(chat, {"type": "user", "text": message})
@@ -290,23 +295,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "reference_track_id": reply.plan.reference_track_id,
             "reference_candidates": list(reply.plan.reference_candidates),
             "prompt": reply.plan.prompt,
+            "operation": reply.plan.operation,
+            "lyrics": reply.plan.lyrics,
         })
         return await _launch(sid, chat, plan, edit_audio_id)
 
     def _resolve_tracks(chat: dict[str, Any], plan: dict[str, Any]):
-        """Оба аудиофайла обязательны; при промахе берём запасной референс."""
+        """Исходник обязателен; референс — для relyrics не нужен вовсе."""
         src = storage.get_track(plan["src_track_id"])
-        ref = storage.get_track(plan["reference_track_id"])
+        ref_id = plan.get("reference_track_id")
+        ref = storage.get_track(ref_id) if ref_id else None
         if src is None:
             raise HTTPException(422, f"Запись {plan['src_track_id']} недоступна")
-        if ref is None:
-            raise HTTPException(422, f"Запись {plan['reference_track_id']} недоступна")
+        if ref_id and ref is None:
+            raise HTTPException(422, f"Запись {ref_id} недоступна")
         return src, ref
 
     def _with_reference_fallback(plan: dict[str, Any]) -> dict[str, Any]:
         """Основной референс всегда в приоритете: запасные — только если он
         недоступен (ревью: не подменять живой референс). Исходник из кандидатов
-        исключается — кавер с самим собой не имеет смысла."""
+        исключается — кавер с самим собой не имеет смысла. В relyrics референса
+        нет вовсе — план не трогаем."""
+        if plan.get("operation") == "relyrics_by_text":
+            return plan
         candidates = [c for c in plan.get("reference_candidates", [])
                       if c and c != plan["src_track_id"]]
         if storage.get_track(plan["reference_track_id"]) is None:
@@ -321,7 +332,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if jobs.busy():
             raise HTTPException(409, "Сервер занят — генерация выполняется, повторите позже")
         src, ref = _resolve_tracks(chat, plan)
-        lyrics = storage.get_lyrics(plan["src_track_id"], sid)
+        # Новые слова из плана (relyrics) приоритетнее каталога: пользователь
+        # прислал замену — текст исходника в генерацию не попадает (ревью P1).
+        lyrics = plan.get("lyrics") or storage.get_lyrics(plan["src_track_id"], sid)
         if lyrics is None:
             # needs_input: план сохранён, ждём текст в чате без нового вызова агента.
             chat["pending_request"] = {"plan": plan, "reason": "lyrics_missing"}
@@ -347,7 +360,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             sid=sid, chat_id=chat["id"], plan=plan,
             lyrics=lyrics,
             vocal_language=detect_vocal_language(lyrics, src.metadata),
-            src_path=src_path, ref_path=ref.audio_path,
+            src_path=src_path,
+            ref_path=ref.audio_path if ref is not None else None,
         )
         _append(chat, {"type": "cover", "status": "running", "job_id": job.job_id,
                        "src_track_id": plan["src_track_id"],

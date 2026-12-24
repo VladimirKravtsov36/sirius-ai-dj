@@ -143,7 +143,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "Чат не найден")
         return chat
 
+    def _song_info(track_id: Any) -> dict[str, Any]:
+        """Название и исполнители исходной записи для событий cover."""
+        if not isinstance(track_id, str) or not track_id:
+            return {}
+        try:
+            track = storage.get_track(track_id)
+        except ValueError:
+            return {}
+        if track is None:
+            return {}
+        title = str(track.metadata.get("title") or "").strip()
+        raw_artists = track.metadata.get("artists")
+        artists = ([str(a).strip() for a in raw_artists if str(a).strip()]
+                   if isinstance(raw_artists, list) else [])
+        return {"title": title, "artists": artists} if title else {}
+
     def _view(chat: dict[str, Any]) -> dict[str, Any]:
+        # В старых событиях cover названия песни нет — добираем из каталога
+        # по исходному треку, чтобы плеер показывал название, а не текст запроса.
+        for event in chat.get("events", []):
+            if event.get("type") == "cover" and not event.get("title"):
+                track_id = event.get("src_track_id") or event.get("original_audio_id")
+                event.update(_song_info(track_id))
         return {"id": chat["id"], "title": chat.get("title", "Новый чат"),
                 "updated": chat.get("updated", 0), "events": chat.get("events", []),
                 "active_job": chat.get("active_job")}
@@ -321,6 +343,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if jobs.busy():
             raise HTTPException(409, "Сервер занят — генерация выполняется, повторите позже")
         src, ref = _resolve_tracks(chat, plan)
+        song = _song_info(src.track_id)
         lyrics = storage.get_lyrics(plan["src_track_id"], sid)
         if lyrics is None:
             # needs_input: план сохранён, ждём текст в чате без нового вызова агента.
@@ -329,7 +352,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                            "reason": "lyrics_missing",
                            "text": "У меня нет слов этой песни. Вставьте текст сообщением.",
                            "src_track_id": plan["src_track_id"],
-                           "original_audio_id": plan["src_track_id"]})
+                           "original_audio_id": plan["src_track_id"], **song})
             storage.save_chat(sid, chat["id"], chat)
             return _view(chat)
         # Правка выбранной версии (ревью P1): исходник — WAV этой версии,
@@ -351,7 +374,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         _append(chat, {"type": "cover", "status": "running", "job_id": job.job_id,
                        "src_track_id": plan["src_track_id"],
-                       "original_audio_id": plan["src_track_id"]})
+                       "original_audio_id": plan["src_track_id"], **song})
         chat["active_job"] = {"job_id": job.job_id, "status": "running"}
         storage.save_chat(sid, chat["id"], chat)
         return _view(chat)

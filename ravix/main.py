@@ -499,11 +499,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if jobs.busy():
             raise HTTPException(409, "Сервер занят — генерация выполняется, повторите позже")
         src, ref = _resolve_tracks(chat, plan)
+        # Новые слова из плана (relyrics) приоритетнее каталога: пользователь
+        # прислал замену — текст исходника в генерацию не попадает (ревью P1).
+        lyrics = plan.get("lyrics") or storage.get_lyrics(plan["src_track_id"], sid)
         song = _song_info(src.track_id)
+        # Новые слова из плана (relyrics) приоритетнее каталога: пользователь
+        # прислал замену — текст исходника в генерацию не попадает (ревью P1).
+        # Для relyrics без слов в плане каталог не подставляем: иначе в
+        # генерацию уйдёт оригинальный текст как «новый».
         if plan.get("operation") == "relyrics_by_text":
-            lyrics = plan.get("lyrics") or None
+            lyrics = plan.get("lyrics")
         else:
-            lyrics = storage.get_lyrics(plan["src_track_id"], sid)
+            lyrics = plan.get("lyrics") or storage.get_lyrics(plan["src_track_id"], sid)
         if lyrics is None:
             # needs_input: план сохранён, ждём текст в чате без нового вызова агента.
             chat["pending_request"] = {"plan": plan, "reason": "lyrics_missing"}

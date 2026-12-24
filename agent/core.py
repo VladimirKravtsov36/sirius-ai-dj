@@ -502,20 +502,37 @@ async def _apply_decision(
         return TurnResult(kind="ready", message=f"План готов: {_plan_text(plan)}", plan=plan)
 
     if decision.operation is Operation.RELYRICS_BY_TEXT:
-        # Замена только слов: берём новый текст из решения агента (слова из
-        # реплики пользователя или придуманные по промпту), каталог не читаем.
-        if not (decision.lyrics or "").strip():
+        # Замена только слов: новый текст из решения агента. Если слов нет —
+        # берём оригинальный текст из Я.Музыки и даём модели второй ход:
+        # она меняет слова по запросу пользователя, сохраняя структуру
+        # строк, рифму, слог и длину (ревью: придумывать надо от оригинала).
+        original = _lyrics_for(source, deps)
+        new_words = (decision.lyrics or "").strip()
+        if not new_words and original and model is not None:
+            prompt = (
+                f"{request}\n\n"
+                f"Оригинальный текст песни (найден в Яндекс Музыке):\n{original}\n\n"
+                "Замени слова этого текста по запросу пользователя, сохранив структуру "
+                "строк, рифму, слог и примерную длину строк. Верни action=ready, "
+                "operation=relyrics_by_text и поле lyrics с новым текстом целиком."
+            )
+            second = await _request_decision(model, prompt, deps, model_timeout,
+                                             use_music_tools=False)
+            if isinstance(second, AgentDecision) and (second.lyrics or "").strip():
+                decision = second
+                new_words = (decision.lyrics or "").strip()
+        if not new_words:
             return _ask("Пришлите новые слова песни сообщением — заменю их, "
                         "не трогая музыку.")
         duration_s = _duration_seconds(source)
         if duration_s is None:
             return _error("Не удалось определить длительность записи для правки.")
-        language = normalize_language(decision.vocal_language, decision.lyrics)
+        language = normalize_language(decision.vocal_language, new_words)
         try:
             plan = EditPlan(
                 operation=decision.operation,
                 source_id=source.audio_id,
-                lyrics=decision.lyrics,
+                lyrics=new_words,
                 vocal_language=language,
                 duration_s=duration_s,
             )

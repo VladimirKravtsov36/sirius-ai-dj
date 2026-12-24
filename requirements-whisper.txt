@@ -1,9 +1,6 @@
-# Автоматическое распознавание текста песни (если его нет в Яндекс Музыке).
-# Ставится отдельно от основного venv сервера ravix (тяжёлые зависимости):
-#   pip install -r requirements-whisper.txt
-# Для GPU нужны библиотеки CUDA 12 (cuBLAS и cuDNN 9): на чистом Pod
-# установите nvidia-cublas-cu12 и nvidia-cudnn-cu12 и добавьте их каталоги lib
-# в LD_LIBRARY_PATH (или используйте системный CUDA 12).
+# Устанавливается в том же окружении, что и RAVIX. RunPod использует CUDA 12.
+nvidia-cublas-cu12 ; sys_platform == "linux" and platform_machine == "x86_64"
+nvidia-cudnn-cu12==9.* ; sys_platform == "linux" and platform_machine == "x86_64"
 # av 16+ несовместим с faster-whisper 1.2: av.open() больше не принимает
 # metadata_errors, поэтому закреплена ветка 15.x.
 faster-whisper>=1.1.0,<2

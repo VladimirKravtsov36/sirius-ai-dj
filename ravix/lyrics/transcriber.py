@@ -102,33 +102,32 @@ class FasterWhisperTranscriber:
         self._model: Any = None
         self._lock = threading.Lock()
 
-    def _load_model(self) -> Any:
+    def _load_model(self, *, cpu_retry: bool = False) -> Any:
         with self._lock:
-            if self._model is not None:
+            if not cpu_retry and self._model is not None:
                 return self._model
             try:
                 from faster_whisper import WhisperModel
-            except ImportError as exc:  # pragma: no cover - зависит от окружения pod
+            except ImportError as exc:
                 raise TranscriptionError(
                     "faster-whisper не установлен: установите requirements-whisper.txt"
                 ) from exc
-            try:
-                self._model = WhisperModel(
-                    self.model_name,
-                    device=self._device,
-                    compute_type=self._compute_type,
-                    download_root=self._model_dir,
-                )
-            except Exception as exc:  # noqa: BLE001 - превращаем в понятную ошибку
-                raise TranscriptionError(f"Не удалось загрузить модель Whisper: {exc}") from exc
-            return self._model
+            # Резервная модель нужна только для этого запроса. Следующий
+            # трек должен снова попробовать настроенное устройство.
+            if cpu_retry:
+                self._model = None
+            model = WhisperModel(
+                self.model_name,
+                device="cpu" if cpu_retry else self._device,
+                compute_type="int8" if cpu_retry else self._compute_type,
+                download_root=self._model_dir,
+            )
+            if not cpu_retry:
+                self._model = model
+            return model
 
-    def _drop_model(self) -> None:
-        with self._lock:
-            self._model = None
-
-    def _run(self, audio_path: Path, language: str | None) -> TranscriptResult:
-        model = self._load_model()
+    def _run(self, audio_path: Path, language: str | None, *, cpu_retry: bool = False) -> TranscriptResult:
+        model = self._load_model(cpu_retry=cpu_retry)
         segments, info = model.transcribe(
             str(audio_path),
             language=language,
@@ -166,16 +165,13 @@ class FasterWhisperTranscriber:
             return self._run(audio_path, hint)
         except TranscriptionError:
             raise
-        except Exception as exc:  # noqa: BLE001 - сюда попадает OOM/ошибка CUDA
-            if self._device != "cpu" and self._fallback_cpu:
-                LOGGER.warning("Whisper на %s недоступен (%s), пробуем CPU/int8", self._device, exc)
-                self._drop_model()
-                self._device = "cpu"
-                self._compute_type = "int8"
-                try:
-                    return self._run(audio_path, hint)
-                except Exception as cpu_exc:  # noqa: BLE001
-                    raise TranscriptionError(
-                        f"Whisper не смог обработать аудио: {cpu_exc}"
-                    ) from cpu_exc
-            raise TranscriptionError(f"Whisper не смог обработать аудио: {exc}") from exc
+        except Exception as exc:
+            if self._device == "cpu" or not self._fallback_cpu:
+                raise TranscriptionError(f"Whisper не смог обработать аудио: {exc}") from exc
+            LOGGER.warning("Whisper на %s недоступен (%s), пробуем CPU/int8", self._device, exc)
+
+        # Вышли из except, чтобы traceback не удерживал модель и память GPU.
+        try:
+            return self._run(audio_path, hint, cpu_retry=True)
+        except Exception as exc:
+            raise TranscriptionError(f"Whisper не смог обработать аудио на CPU: {exc}") from exc

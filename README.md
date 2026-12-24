@@ -192,6 +192,10 @@ bash scripts/runpod/install.sh
 
 Для чистой установки [install.sh](scripts/runpod/install.sh) создаёт отдельные окружения для RAVIX и [ACE-Step](https://github.com/ACE-Music/ACE-Step-1.5/tree/2e59c9d00d62c86ddb3d3b779203a20663f001f7), проверяет CUDA, скачивает [базовый комплект](https://huggingface.co/ACE-Music/Ace-Step1.5) и [XL Turbo](https://huggingface.co/ACE-Music/acestep-v15-xl-turbo) в `/opt/ace-xl-turbo/checkpoints`. Ревизии кода и обоих комплектов весов закреплены в скрипте. Если загрузка прервалась, повторите команду установки из каталога проекта.
 
+В режимах `clean` и `volume` установщик добавляет в окружение RAVIX faster-whisper, cuBLAS для CUDA 12 и cuDNN 9, затем скачивает Whisper large-v3 в `/workspace/models/whisper`. При другом `RAVIX_DATA` кэш по умолчанию находится в `models/whisper` рядом с каталогом данных. Для своего пути задайте `LYRICS_WHISPER_MODEL_DIR` перед установкой и запуском. При `LYRICS_FALLBACK_ENABLED=0` скачивание пропускается.
+
+При запуске `ravix.sh` подключает библиотеки CUDA. При ошибке загрузки модели или распознавания на GPU сервер один раз повторяет попытку на CPU в режиме int8. Это может занять больше времени. Следующая запись снова обрабатывается на настроенном устройстве.
+
 Дождитесь успешного завершения. Генератор продолжит работать в tmux. На сервере или ноутбуке с туннелем проверьте готовность.
 
 ```bash

@@ -4,6 +4,7 @@ export type ChatRole = 'user' | 'bot';
 
 /** Песня из каталога рекомендаций. */
 export interface Song {
+  choiceNumber?: number;
   id: string;
   title: string;
   artists: string[];
@@ -31,7 +32,30 @@ export interface ChatMessage {
   audio?: AudioAttachment;
 }
 
+export interface MixTrack {
+  title: string;
+  durationSec: number | null;
+  version: number | null;
+  chat: string;
+}
+
+export interface MixDraft {
+  token: string;
+  tracks: [MixTrack | null, MixTrack | null];
+  slot: 0 | 1 | null;
+  options: MixTrack[];
+  hint: string;
+  offer: boolean;
+}
+
+export interface MixAction {
+  kind: 'confirm' | 'swap' | 'replace' | 'pick' | 'cancel' | 'add';
+  token: string;
+  index?: number;
+}
+
 export interface ChatContextData {
+  mixDraft?: MixDraft | null;
   pickedSongs?: Song[];
   lastMixId?: string;
   requests?: number;
@@ -70,7 +94,7 @@ export interface AppState {
 }
 
 /** Этап подготовки ответа диджеем. */
-export type DJStage = 'thinking' | 'mixing';
+export type DJStage = 'thinking' | 'mixing' | 'rendering' | 'uploading' | 'crossfading';
 
 /** Раздел приложения. */
 export type ViewName = 'about' | 'studio' | 'collection';

@@ -54,61 +54,65 @@ export const MusicPlayer = memo(function MusicPlayer() {
         <div className="tonearm" />
       </div>
 
-      <div className="player-track-info">
-        <h3>{currentMix.name}</h3>
-        <span className="track-source-label">ТРЕКИ / ИНСПИРАЦИЯ</span>
-        <p>{currentMix.source}</p>
-      </div>
-
-      <div className="seek-area">
-        <input
-          id="seekBar"
-          type="range"
-          min={0}
-          max={duration}
-          value={playhead}
-          onChange={(e) => seek(Number(e.target.value))}
-          aria-label="Перемотка микса"
-        />
-        <div className="seek-times">
-          <span>{formatTime(playhead)}</span>
-          <span>{formatTime(duration)}</span>
+      {/* Название, перемотка и транспорт идут потоком: длинное название
+          переносится на несколько строк и сдвигает полосу вниз, не наезжая на неё. */}
+      <div className="player-body">
+        <div className="player-track-info">
+          <h3>{currentMix.name}</h3>
+          <span className="track-source-label">ТРЕКИ / ИНСПИРАЦИЯ</span>
+          <p>{currentMix.source}</p>
         </div>
-      </div>
 
-      <div className="player-controls">
-        <button className="small-btn save-control" onClick={toggleSave} type="button">
-          {currentMix.saved ? '♥ Сохранено' : '♡ Сохранить'}
-        </button>
-        <button
-          className="small-btn track-skip"
-          onClick={prevMix}
-          aria-label="Предыдущий трек"
-          title="Предыдущий трек"
-          type="button"
-        >
-          |◀
-        </button>
-        <button
-          className="main-play"
-          onClick={togglePlay}
-          aria-label={playing ? 'Пауза' : 'Воспроизвести'}
-          type="button"
-        >
-          {playing ? 'Ⅱ' : '▶'}
-        </button>
-        <button
-          className="small-btn track-skip"
-          onClick={nextMix}
-          aria-label="Следующий трек"
-          title="Следующий трек"
-          type="button"
-        >
-          ▶|
-        </button>
-        <button className="small-btn download-control" onClick={downloadCurrent} type="button">
-          ↓ Скачать
-        </button>
+        <div className="seek-area">
+          <input
+            id="seekBar"
+            type="range"
+            min={0}
+            max={duration}
+            value={playhead}
+            onChange={(e) => seek(Number(e.target.value))}
+            aria-label="Перемотка микса"
+          />
+          <div className="seek-times">
+            <span>{formatTime(playhead)}</span>
+            <span>{formatTime(duration)}</span>
+          </div>
+        </div>
+
+        <div className="player-controls">
+          <button className="small-btn save-control" onClick={toggleSave} type="button">
+            {currentMix.saved ? '♥ Сохранено' : '♡ Сохранить'}
+          </button>
+          <button
+            className="small-btn track-skip"
+            onClick={prevMix}
+            aria-label="Предыдущий трек"
+            title="Предыдущий трек"
+            type="button"
+          >
+            |◀
+          </button>
+          <button
+            className="main-play"
+            onClick={togglePlay}
+            aria-label={playing ? 'Пауза' : 'Воспроизвести'}
+            type="button"
+          >
+            {playing ? 'Ⅱ' : '▶'}
+          </button>
+          <button
+            className="small-btn track-skip"
+            onClick={nextMix}
+            aria-label="Следующий трек"
+            title="Следующий трек"
+            type="button"
+          >
+            ▶|
+          </button>
+          <button className="small-btn download-control" onClick={downloadCurrent} type="button">
+            ↓ Скачать
+          </button>
+        </div>
       </div>
 
       <VolumeRow />

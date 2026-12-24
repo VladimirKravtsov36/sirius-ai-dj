@@ -38,6 +38,7 @@ class AgentReply:
     kind: str  # "reply" | "cover_plan"
     text: str | None = None
     plan: CoverPlan | None = None
+    choices: tuple[dict[str, Any], ...] = ()
 
 
 class Agent(Protocol):

@@ -48,6 +48,7 @@ function validateSong(song: unknown): Song | null {
   }
   return {
     id: song.id,
+    choiceNumber: typeof song.choiceNumber === "number" ? song.choiceNumber : undefined,
     title: song.title,
     artists: Array.isArray(song.artists)
       ? song.artists.filter((a): a is string => typeof a === 'string' && !!a)

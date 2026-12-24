@@ -21,7 +21,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { chatStore } from '../services/chatStore';
+import { chatStore, useChatState } from '../hooks/useChatStore';
 import { MIX_DURATION } from '../services/dj';
 import { downloadMix } from '../services/download';
 import { mediaUrl } from '../services/ravix';
@@ -111,6 +111,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         audioRef.current.pause();
         audioRef.current = null;
       }
+      if (track.chatId && chatStore.getChat(track.chatId)?.context?.lastMixId !== track.id) {
+        chatStore.updateChatContext(track.chatId, { lastMixId: track.id });
+      }
       setMixIndex(index);
       setPlayhead(0);
       setPlaying(false);
@@ -132,14 +135,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   // Инициализация стора и восстановление последнего микса при загрузке
   // (миксы переживают перезагрузку и не привязаны к чату).
+  const { activeChatId } = useChatState();
   const restoreRef = useRef(showQueuedMix);
   restoreRef.current = showQueuedMix;
   useEffect(() => {
-    void chatStore.init().then(() => {
-      const list = chatStore.listMixes();
-      if (list.length) restoreRef.current(list.length - 1, true);
-    });
-  }, []);
+    if (!activeChatId) return;
+    const lastId = chatStore.getChat(activeChatId)?.context?.lastMixId;
+    const list = chatStore.listMixes();
+    let index = list.findIndex(m => m.chatId === activeChatId && m.id === lastId);
+    if (index < 0) index = list.map(m => m.chatId).lastIndexOf(activeChatId);
+    if (index >= 0) restoreRef.current(index, true);
+    else {
+      audioRef.current?.pause();
+      setPlaying(false);
+      setMixIndex(-1);
+      setPlayhead(0);
+      setMediaDuration(null);
+    }
+  }, [activeChatId]);
 
   // Таймер демо-воспроизведения: активен только когда playing и нет аудио.
   useEffect(() => {

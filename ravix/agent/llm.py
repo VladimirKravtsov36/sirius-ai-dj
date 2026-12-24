@@ -15,7 +15,7 @@ ready/error) и хранит своё состояние в `ConversationContext
 - «нет слов исходника» сюда не попадает: план без лирики уходит на сервер, и
   существующий needs_input/pending_request (`ravix/main.py`) срабатывает как
   раньше — механику не дублируем;
-- сведение (mix_tracks) вне MVP (план Гоши, блок «Не входит в MVP»);
+- команды сведения обрабатывает сервер до запуска LLM;
 - кавер без образца: агент сам подбирает запись по описанию стиля (доска,
   блок 02 «Как агент выбирает образец»); если подбор не удался — просит
   назвать образец вручную (пункт 5.1: без выбора референс не берём).
@@ -28,7 +28,7 @@ from typing import Any
 from pydantic_ai.models import Model
 
 from agent import ConversationContext, Operation, run_turn
-from agent.outputs import TurnResult
+from agent.outputs import AskKind, TurnResult
 from agent.runtime import DEFAULT_TIMEOUT, load_models
 from agent.session import LyricsFn, ResolverFn, SearchFn
 
@@ -38,10 +38,7 @@ PROMPT_LIMIT = 512  # тот же контракт, что у заглушки (
 STATE_KEY = "agent_state"  # ключ словаря чата с состоянием ConversationContext
 REFERENCE_PICKS = 5  # сколько кандидатов пробуем при автоподборе образца
 
-MIX_NOT_IN_MVP = (
-    "Сведение двух треков пока не входит в MVP. Могу сделать кавер: назовите "
-    "исходник, образец звучания и как должна звучать новая версия."
-)
+MIX_NOT_IN_MVP = "Напишите «Сведи» и два названия из ваших записей или прикрепите два файла."
 REFERENCE_REQUIRED = (
     "Нужен образец звучания: назовите трек-референс или выберите один из "
     "найденных — без него кавер не запускаю."
@@ -175,12 +172,23 @@ def _cover_plan_reply(plan, reference_id: str | None) -> AgentReply:
     )
 
 
+
+
 def _text_reply(result: TurnResult) -> AgentReply:
     """ask/confirm/error/готовый не-cover план → текст, варианты — списком."""
     if result.kind == "ready" and result.plan is not None \
             and result.plan.operation is Operation.MIX_TRACKS:
         return AgentReply(kind="reply", text=MIX_NOT_IN_MVP)
     text = result.message or ""
+    if result.ask_kind is AskKind.TRACK_CHOICE and result.options:
+        choices = tuple({
+            "number": item.number,
+            "title": f"{item.title} ({item.version})" if item.version else item.title or item.label,
+            "artists": list(item.artists),
+            "release": item.release,
+            "durationSec": item.duration_ms / 1000 if item.duration_ms else None,
+        } for item in result.options)
+        return AgentReply(kind="reply", text=text, choices=choices)
     if result.kind == "ask" and result.options:
         lines = [f"{option.number}. {option.label}" for option in result.options]
         text = "\n".join([text, *lines])

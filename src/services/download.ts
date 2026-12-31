@@ -3,13 +3,14 @@
  * демо-микс — текстовый файл с деталями. Общее для студии и коллекции.
  */
 
+import { mediaUrl } from './ravix';
 import type { Mix } from '../types';
 
 export function downloadMix(mix: Mix): void {
   if (mix.audioUrl) {
     // Реальное аудио версии: сервер отдаёт WAV с заголовком Content-Disposition.
     const a = document.createElement('a');
-    a.href = mix.audioUrl + (mix.audioUrl.includes('?') ? '&' : '?') + 'download=1';
+    a.href = mediaUrl(mix.audioUrl, true);
     a.download = '';
     document.body.appendChild(a);
     a.click();

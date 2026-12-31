@@ -4,6 +4,8 @@
 
 - `cover <src_id> <ref_id> <описание звучания на английском>` — план кавера;
   запасные референсы: `ref=<id1,id2>` в конце строки, до трёх;
+- `relyrics <src_id> <новый текст песни>` — замена только слов: музыка source
+  не меняется, план без референса (relyrics_by_text);
 - любой другой текст — подсказка с форматом команды.
 
 Слова исходника, выбор по номеру и смена ролей — контракт реального агента,
@@ -19,7 +21,7 @@ from .protocol import AgentReply, CoverPlan
 HINT = (
     "Я заглушка агента. Отправьте: cover <исходник> <образец> <описание звучания "
     "на английском>. Пример: cover trk-a trk-b 'Jazz trio, swing rhythm, "
-    "upright bass, brushed drums'."
+    "upright bass, brushed drums'. Либо: relyrics <исходник> <новый текст песни>."
 )
 
 PROMPT_LIMIT = 512  # тот же контракт, что у настоящего агента (пункт 5.2 Гоши)
@@ -30,6 +32,11 @@ class StubAgent:
         text = message.strip()
         if text.casefold().startswith("cover"):
             plan = self._parse_cover(text)
+            if plan is None:
+                return AgentReply(kind="reply", text=HINT)
+            return AgentReply(kind="cover_plan", plan=plan)
+        if text.casefold().startswith("relyrics"):
+            plan = self._parse_relyrics(text)
             if plan is None:
                 return AgentReply(kind="reply", text=HINT)
             return AgentReply(kind="cover_plan", plan=plan)
@@ -53,4 +60,18 @@ class StubAgent:
             prompt=prompt.strip("'\"")[:PROMPT_LIMIT],
             reference_track_id=ref,
             reference_candidates=tuple(candidates),
+        )
+
+    @staticmethod
+    def _parse_relyrics(text: str) -> CoverPlan | None:
+        parts = text.split(maxsplit=2)
+        if len(parts) < 3 or not parts[1].strip() or not parts[2].strip():
+            return None
+        _, src, lyrics = parts
+        return CoverPlan(
+            src_track_id=src,
+            prompt="",
+            reference_track_id=None,
+            operation="relyrics_by_text",
+            lyrics=lyrics.strip("'\""),
         )

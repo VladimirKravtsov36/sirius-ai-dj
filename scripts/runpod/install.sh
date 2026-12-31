@@ -17,8 +17,9 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${pac
 uv=/opt/ravix-tools/bin/uv
 if [[ $mode != ace ]]; then
     /usr/bin/python3 -m venv .venv
-    "$uv" pip install --python .venv/bin/python -r requirements.txt
+    "$uv" pip install --python .venv/bin/python -r requirements.txt -r requirements-whisper.txt
     .venv/bin/python -c 'import ravix.main, ravix.catalog'
+    .venv/bin/python -m scripts.runpod.prepare_whisper
     npm ci --no-audit --no-fund
     VITE_API_URL='' npm run build
 fi

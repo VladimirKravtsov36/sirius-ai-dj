@@ -155,34 +155,41 @@ async def test_retry_after_restart_failed(settings, fake_ace, monkeypatch):
 
 @pytest.mark.anyio
 async def test_seen_update_conflict(settings, fake_ace, monkeypatch):
-    """P2: устаревший seen_update → 409 без записи текста и запуска задачи."""
+    """P2: устаревший seen_update → 409 без записи реплики и запуска задачи."""
     async with drive_app(settings, fake_ace, monkeypatch) as client:
         await login_async(client)
         chat_id = await make_chat_async(client)
         first = await client.post("/turns", json={
             "chat_id": chat_id,
-            "message": "cover trk-no-lyrics trk-ref-jazz 'Dream pop'"})
-        chat = first.json()
-        updated = chat["updated"]
-        events_before = len(chat["events"])
+            "message": "cover trk-src-ru trk-ref-jazz 'Dream pop'"})
+        assert first.status_code == 200
+        await wait_release_async(fake_ace)
+        # Дожидаемся фонового завершения и фиксируем актуальное состояние.
+        import asyncio
+        for _ in range(100):
+            chat_now = (await client.get(f"/chats/{chat_id}")).json()
+            if chat_now.get("active_job", {}).get("status") != "running":
+                break
+            await asyncio.sleep(0.02)
+        updated = chat_now["updated"]
+        events_before = len(chat_now["events"])
 
-        # Вторая вкладка со старым seen_update: реплика могла бы стать текстом песни.
+        # Вторая вкладка со старым seen_update: реплика не должна попасть в чат.
         stale = await client.post("/turns", json={
-            "chat_id": chat_id, "message": "Snow falls over the city",
+            "chat_id": chat_id, "message": "Ещё один запрос",
             "seen_update": updated - 1})
         assert stale.status_code == 409
-        assert len(fake_ace.release_payloads) == 0  # генерация не запущена
+        assert len(fake_ace.release_payloads) == 1  # новая генерация не запущена
 
         chat_now = (await client.get(f"/chats/{chat_id}")).json()
-        assert len(chat_now["events"]) == events_before  # текст не записан
+        assert len(chat_now["events"]) == events_before  # реплика не записана
 
-        # Актуальный seen_update — план продолжается.
+        # Актуальный seen_update — ход обрабатывается штатно.
         ok = await client.post("/turns", json={
-            "chat_id": chat_id, "message": "Snow falls over the city",
+            "chat_id": chat_id, "message": "привет",
             "seen_update": chat_now["updated"]})
         assert ok.status_code == 200
-        await wait_release_async(fake_ace)
-        assert fake_ace.release_payloads[0]["lyrics"] == "Snow falls over the city"
+        assert ok.json()["events"][-1]["type"] == "assistant"
 
 
 @pytest.mark.anyio

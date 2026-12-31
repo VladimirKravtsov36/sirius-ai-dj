@@ -12,10 +12,10 @@ ready/error) и хранит своё состояние в `ConversationContext
   `cover_plan` промахнётся мимо Storage (проверяется в tests/test_llm_agent.py);
 - маппит результат: cover-план → `cover_plan`, остальное → текст в чат, с
   нумерованным списком вариантов при выборе записи;
-- «нет слов исходника» сюда не попадает: план без лирики уходит на сервер, и
-  существующий needs_input/pending_request (`ravix/main.py`) срабатывает как
-  раньше — механику не дублируем;
-- сведение (mix_tracks) вне MVP (план Гоши, блок «Не входит в MVP»);
+- «нет слов исходника»: сервер сам получает текст (Яндекс → Whisper → LLM),
+  при замене слов исходник нужен до второго запроса к модели, для кавера —
+  при запуске генерации. При сбое возвращается статус lyrics_failed.
+- команды сведения обрабатывает сервер до запуска LLM;
 - кавер без образца: агент сам подбирает запись по описанию стиля (доска,
   блок 02 «Как агент выбирает образец»); если подбор не удался — просит
   назвать образец вручную (пункт 5.1: без выбора референс не берём).
@@ -28,9 +28,9 @@ from typing import Any
 from pydantic_ai.models import Model
 
 from agent import ConversationContext, Operation, run_turn
-from agent.outputs import TurnResult
+from agent.outputs import AskKind, TurnResult
 from agent.runtime import DEFAULT_TIMEOUT, load_models
-from agent.session import LyricsFn, ResolverFn, SearchFn
+from agent.session import LyricsFallback, LyricsFn, ResolverFn, SearchFn
 
 from .protocol import AgentReply, CoverPlan
 
@@ -38,17 +38,14 @@ PROMPT_LIMIT = 512  # тот же контракт, что у заглушки (
 STATE_KEY = "agent_state"  # ключ словаря чата с состоянием ConversationContext
 REFERENCE_PICKS = 5  # сколько кандидатов пробуем при автоподборе образца
 
-MIX_NOT_IN_MVP = (
-    "Сведение двух треков пока не входит в MVP. Могу сделать кавер: назовите "
-    "исходник, образец звучания и как должна звучать новая версия."
-)
+MIX_NOT_IN_MVP = "Напишите «Сведи» и два названия из ваших записей или прикрепите два файла."
 REFERENCE_REQUIRED = (
     "Нужен образец звучания: назовите трек-референс или выберите один из "
     "найденных — без него кавер не запускаю."
 )
 
 
-def build_llm_agent(settings, storage=None) -> LlmAgent | None:
+def build_llm_agent(settings, storage=None, lyrics_fallback: LyricsFallback | None = None) -> LlmAgent | None:
     """Собрать агента из настроек; None — брать StubAgent.
 
     В режиме auto отсутствие ключа выбранного провайдера включает заглушку.
@@ -60,12 +57,22 @@ def build_llm_agent(settings, storage=None) -> LlmAgent | None:
     if models is None:
         return None
     if storage is not None:
-        from ..catalog import Catalog
+        from ..catalog import Catalog, local_track_id
 
         catalog = Catalog(storage)
         search = catalog.search
         resolve_audio = catalog.import_track
-        lyrics = lambda track_id: storage.get_lyrics(track_id)  # noqa: E731
+
+        def lyrics(track_id: str) -> str | None:
+            # ID бывают внешние (123:678 из Я.Музыки — их отдаёт поиск) и
+            # локальные (ya-123-678 из Storage — так их сохраняет импорт).
+            # get_lyrics кидает ValueError на двоеточии — поэтому прямой
+            # вызов в try, затем маппинг на локальный ID (ревью P1).
+            try:
+                direct = storage.get_lyrics(track_id)
+            except (ValueError, OSError):
+                direct = None
+            return direct or storage.get_lyrics(local_track_id(track_id))
     else:
         from agent.providers import default_lyrics, default_resolve_audio, default_search
 
@@ -78,6 +85,7 @@ def build_llm_agent(settings, storage=None) -> LlmAgent | None:
         search=search,
         resolve_audio=resolve_audio,
         lyrics=lyrics,
+        lyrics_fallback=lyrics_fallback,
         model_timeout=models.timeout,
     )
 
@@ -92,6 +100,7 @@ class LlmAgent:
         search: SearchFn,
         resolve_audio: ResolverFn,
         lyrics: LyricsFn,
+        lyrics_fallback: LyricsFallback | None = None,
         fallback_model: Model | None = None,
         model_timeout: float | None = DEFAULT_TIMEOUT,
     ) -> None:
@@ -100,6 +109,7 @@ class LlmAgent:
         self._search = search
         self._resolve_audio = resolve_audio
         self._lyrics = lyrics
+        self._lyrics_fallback = lyrics_fallback
         self._model_timeout = model_timeout
 
     async def run_turn(self, message: str, chat: dict[str, Any]) -> AgentReply:
@@ -114,10 +124,15 @@ class LlmAgent:
             search=self._search,
             resolve_audio=self._resolve_audio,
             lyrics=self._lyrics,
+            lyrics_fallback=self._lyrics_fallback,
         )
         chat[STATE_KEY] = context.model_dump(mode="json")
         if result.kind == "ready" and result.plan is not None:
             plan = result.plan
+            if plan.operation is Operation.RELYRICS_BY_TEXT:
+                # Замена только слов: один исходник, без референса и подбора
+                # образца; новый текст уходит в план как есть.
+                return _cover_plan_reply(plan, None)
             if plan.operation.is_cover:
                 return await self._cover_reply(plan)
         return _text_reply(result)
@@ -148,15 +163,19 @@ class LlmAgent:
         return AgentReply(kind="reply", text=REFERENCE_REQUIRED)
 
 
-def _cover_plan_reply(plan, reference_id: str) -> AgentReply:
+def _cover_plan_reply(plan, reference_id: str | None) -> AgentReply:
     return AgentReply(
         kind="cover_plan",
         plan=CoverPlan(
             src_track_id=plan.source_id,
             prompt=(plan.caption or "")[:PROMPT_LIMIT],
             reference_track_id=reference_id,
+            operation=plan.operation.value,
+            lyrics=plan.lyrics,
         ),
     )
+
+
 
 
 def _text_reply(result: TurnResult) -> AgentReply:
@@ -165,6 +184,15 @@ def _text_reply(result: TurnResult) -> AgentReply:
             and result.plan.operation is Operation.MIX_TRACKS:
         return AgentReply(kind="reply", text=MIX_NOT_IN_MVP)
     text = result.message or ""
+    if result.ask_kind is AskKind.TRACK_CHOICE and result.options:
+        choices = tuple({
+            "number": item.number,
+            "title": f"{item.title} ({item.version})" if item.version else item.title or item.label,
+            "artists": list(item.artists),
+            "release": item.release,
+            "durationSec": item.duration_ms / 1000 if item.duration_ms else None,
+        } for item in result.options)
+        return AgentReply(kind="reply", text=text, choices=choices)
     if result.kind == "ask" and result.options:
         lines = [f"{option.number}. {option.label}" for option in result.options]
         text = "\n".join([text, *lines])

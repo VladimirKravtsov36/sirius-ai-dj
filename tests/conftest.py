@@ -75,7 +75,8 @@ def client(settings: Settings, fake_ace: FakeAceStep, monkeypatch):
 
 
 @asynccontextmanager
-async def drive_app(settings: Settings, fake_ace: FakeAceStep, monkeypatch):
+async def drive_app(settings: Settings, fake_ace: FakeAceStep, monkeypatch,
+                    lyrics_service=None):
     """Асинхронный клиент: lifespan + живой цикл, фоновые задачи работают."""
     import httpx
 
@@ -86,7 +87,7 @@ async def drive_app(settings: Settings, fake_ace: FakeAceStep, monkeypatch):
         return AceStepClient(base_url, api_key, **kwargs)
 
     monkeypatch.setattr(main_module, "AceStepClient", patched_client)
-    app = create_app(settings)
+    app = create_app(settings, lyrics_service=lyrics_service)
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"

@@ -104,4 +104,25 @@ class FakeAceStep:
     statuses_default = 0
 
 
+# --- подменный сервис текста песни (Whisper + LLM без GPU/сети) -------------
+
+class FakeLyricsService:
+    """Автоматический текст для тестов /turns без Whisper и LLM.
+
+    `text` — что вернуть; `error` — исключение (например LyricsUnavailable);
+    calls — track_id, для которых сервис вызывался.
+    """
+
+    def __init__(self, text: str = "Snow falls over the silent city", error: Exception | None = None):
+        self.text = text
+        self.error = error
+        self.calls: list[str] = []
+
+    async def ensure_lyrics(self, track) -> str:
+        self.calls.append(track.track_id)
+        if self.error is not None:
+            raise self.error
+        return self.text
+
+
 TransportFactory = Callable[[], httpx.MockTransport]

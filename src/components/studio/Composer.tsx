@@ -15,7 +15,7 @@ import { IconPaperclip, IconSend } from '../ui/icons';
 import { fmtSize } from '../../utils/format';
 
 export const Composer = memo(function Composer() {
-  const { sendPrompt, draft, setDraftText, setDraftFile } = useChatFlow();
+  const { sendPrompt, draft, setDraftText, setDraftFiles } = useChatFlow();
   const ui = useUI();
   // Подписка на стор: занятость и активный чат пересчитываются вовремя.
   useChatState();
@@ -23,7 +23,11 @@ export const Composer = memo(function Composer() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const chatId = chatStore.getActiveChatId() ?? '';
-  const { text, file } = draft(chatId);
+  const { text, files } = draft(chatId);
+  const mix = chatStore.getChat(chatId)?.context?.mixDraft;
+  // Один трек уже мог прийти в предыдущем сообщении или из плеера.
+  const pairReady = files.length === 2 ||
+    (files.length === 1 && mix?.slot != null && !!mix.tracks[1 - mix.slot]);
 
   const djBusy = !!(chatId && ui.pending[chatId]);
 
@@ -43,7 +47,8 @@ export const Composer = memo(function Composer() {
       <button
         type="button"
         className="attach"
-        title="Прикрепить аудио"
+        title={pairReady ? 'Оба трека выбраны' : 'Прикрепить аудио'}
+        disabled={busy || pairReady}
         aria-label="Прикрепить аудио"
         onClick={() => fileInputRef.current?.click()}
       >
@@ -51,8 +56,10 @@ export const Composer = memo(function Composer() {
       </button>
       <input
         id="prompt"
+        readOnly={busy && files.length > 0}
         autoComplete="off"
-        placeholder={djBusy ? 'Диджей отвечает — черновик можно отправить позже…' : 'Опишите, какой микс вы хотите...'}
+        placeholder={pairReady ? 'Подпись к трекам' : files.length
+          ? 'Например: соедини с «Ночная линия»' : djBusy ? 'Напишите следующий запрос…' : 'Опишите, какой микс вы хотите…'}
         aria-label="Опишите свой микс"
         value={text}
         onChange={(e) => setDraftText(chatId, e.target.value)}
@@ -61,22 +68,26 @@ export const Composer = memo(function Composer() {
         className={`send${djBusy ? ' is-busy' : ''}`}
         aria-label={djBusy ? 'Диджей отвечает' : 'Отправить'}
         title={djBusy ? 'Диджей отвечает — отправка будет после завершения' : 'Отправить'}
+        disabled={busy || djBusy || (!text.trim() && !files.length)}
         type="submit"
       >
         <IconSend />
       </button>
       <input
+        id="chat-audio-input"
         ref={fileInputRef}
         type="file"
+        multiple
         accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac,.aac"
         hidden
         onChange={(e) => {
-          setDraftFile(chatId, e.target.files?.[0] || null);
+          setDraftFiles(chatId, [...files, ...Array.from(e.target.files || [])]);
           e.target.value = ''; // один и тот же файл можно выбрать повторно
         }}
       />
-      {file && (
-        <div className="attach-chip">
+      {files.length > 0 && <div className="draft-audio">
+        {files.map((file, index) => (
+        <div className="attach-chip" key={index}>
           <span className="attach-ic" aria-hidden="true">
             ♪
           </span>
@@ -87,13 +98,17 @@ export const Composer = memo(function Composer() {
           <button
             type="button"
             className="attach-remove"
-            aria-label="Убрать файл"
-            onClick={() => setDraftFile(chatId, null)}
+            aria-label={"Убрать " + file.name} disabled={busy}
+            onClick={() => setDraftFiles(chatId, files.filter((_, n) => n !== index))}
           >
             ✕
           </button>
         </div>
-      )}
+        ))}
+        <small role="status">{pairReady
+          ? 'Оба трека выбраны. Нажмите «Отправить», чтобы проверить порядок.'
+          : 'Добавьте второй файл для сведения'}</small>
+      </div>}
     </form>
   );
 });

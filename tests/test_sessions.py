@@ -10,7 +10,9 @@ from .conftest import PASSWORD
 def test_login_sets_cookie(client):
     response = client.post("/login", json={"password": PASSWORD})
     assert response.status_code == 200
-    assert response.json() == {"ok": True}
+    body = response.json()
+    assert body["ok"] is True
+    assert len(body["session"]) == 32
     cookie = response.headers["set-cookie"]
     assert "ravix=" in cookie and "HttpOnly" in cookie
 

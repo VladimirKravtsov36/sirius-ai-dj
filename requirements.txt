@@ -7,3 +7,4 @@ pydantic-ai-slim[google,openai]==1.15.0
 # версиях; fastapi 0.168 декларирует >=1.44, но с 1.38 работает (тесты зелёные).
 opentelemetry-api==1.38.0
 yandex-music==3.2.3
+python-multipart>=0.0.22

@@ -14,12 +14,16 @@ import './styles/patches.css';
 import './styles/app.css';
 
 import App from './App';
+import { chatStore } from './services/chatStore';
 import { initTheme } from './services/theme';
 
 initTheme();
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+// Восстанавливаем карточки до первого рендера и синхронизации с сервером.
+void chatStore.init().then(() => {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+});

@@ -1,0 +1,7 @@
+# Устанавливается в том же окружении, что и RAVIX. RunPod использует CUDA 12.
+nvidia-cublas-cu12 ; sys_platform == "linux" and platform_machine == "x86_64"
+nvidia-cudnn-cu12==9.* ; sys_platform == "linux" and platform_machine == "x86_64"
+# av 16+ несовместим с faster-whisper 1.2: av.open() больше не принимает
+# metadata_errors, поэтому закреплена ветка 15.x.
+faster-whisper>=1.1.0,<2
+av>=15,<16

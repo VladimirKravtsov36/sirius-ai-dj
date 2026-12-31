@@ -1,36 +1,18 @@
-/* Небольшие дополнения React-версии поверх исходных стилей. */
-
-/* Приложение всегда занимает всю высоту окна (исходник задавал это на body). */
-#root {
+/* Небольшие дополнения React-версии поверх исходных стилей. */ /* Приложение всегда занимает всю высоту окна (исходник задавал это на body). */ #root {
   min-height: 100vh;
 }
-
-/* Реагируем на системную настройку «меньше движения» для динамических элементов
-   React-версии (в исходных стилях аналогичные правила уже есть для лендинга). */
-@media (prefers-reduced-motion: reduce) {
-  .ravix-transition-disc,
-  .vinyl-disc.spinning,
-  .ravix-vinyl {
+/* Реагируем на системную настройку «меньше движения» для динамических элементов React-версии (в исходных стилях аналогичные правила уже есть для лендинга). */ @media (prefers-reduced-motion: reduce) {
+  .ravix-transition-disc, .vinyl-disc.spinning, .ravix-vinyl {
     animation: none !important;
   }
 }
-
-/* ============================================================================
-   Студия: фон светлее и насыщеннее — как на главной странице
-   (синевато-фиолетовое свечение сверху + мягкий пурпурный акцент).
-   ============================================================================ */
-body.page-studio {
+/* ============================================================================ Студия: фон светлее и насыщеннее — как на главной странице (синевато-фиолетовое свечение сверху + мягкий пурпурный акцент). ============================================================================ */ body.page-studio {
   background:
     radial-gradient(ellipse at 76% 48%, rgba(91, 42, 134, 0.2), transparent 42%),
     radial-gradient(130% 100% at 50% -10%, #1a1f52 0%, #10142f 45%, #05060e 78%);
   background-attachment: fixed;
 }
-
-/* ============================================================================
-   «Что можно уже сегодня»: отдельный полноэкранный блок с тремя
-   пластинками — по одной на функцию сервиса.
-   ============================================================================ */
-.ravix-modes {
+/* ============================================================================ «Что можно уже сегодня»: отдельный полноэкранный блок с тремя пластинками — по одной на функцию сервиса. ============================================================================ */ .ravix-modes {
   min-height: 100svh;
   display: flex;
   flex-direction: column;
@@ -62,8 +44,7 @@ body.page-studio {
   gap: 26px;
   position: relative;
 }
-/* Свечение под пластинкой */
-.ravix-mode::before {
+/* Свечение под пластинкой */ .ravix-mode::before {
   content: '';
   position: absolute;
   top: 0;
@@ -100,8 +81,7 @@ body.page-studio {
     inset 0 0 40px rgba(0, 0, 0, 0.85);
   overflow: hidden;
 }
-/* Медленный блик, пробегающий по пластинке */
-.ravix-mode-shine {
+/* Медленный блик, пробегающий по пластинке */ .ravix-mode-shine {
   position: absolute;
   inset: -30%;
   border-radius: 50%;
@@ -150,8 +130,7 @@ body.page-studio {
   color: #a99abf;
   max-width: 340px;
 }
-/* Кнопка «НАЧАТЬ» — как на главной, крупнее */
-.ravix-modes-cta {
+/* Кнопка «НАЧАТЬ» — как на главной, крупнее */ .ravix-modes-cta {
   display: block;
   margin: clamp(44px, 8vh, 90px) auto 0;
   padding: 26px 78px;
@@ -174,21 +153,14 @@ body.page-studio {
   transform: translateY(0);
 }
 @media (prefers-reduced-motion: reduce) {
-  .ravix-mode-shine {
+  .dj-status-dots i {
     animation: none;
-  }
-  .ravix-modes-cta,
-  .ravix-modes-cta:hover {
-    transform: none;
+  opacity: 0.8;
   }
 }
 @media (max-width: 720px) {
-  .ravix-modes-grid {
-    grid-template-columns: 1fr;
-    gap: 44px;
-  }
-  .ravix-mode-disc {
-    width: min(100%, 250px);
+  .ravix-feature {
+    flex-basis: min(82vw, 340px) !important;
   }
 }
 .ravix-info-band {
@@ -197,13 +169,14 @@ body.page-studio {
   flex-direction: column;
 }
 .ravix-feature-grid {
-  margin-top: 64px !important; /* лента поднята выше; остаток воздуха уходит под неё */
+  margin-top: 64px !important;
+  /* лента поднята выше;
+  остаток воздуха уходит под неё */
   scrollbar-width: none !important;
   padding: 0 24px 14px !important;
   scroll-snap-type: none !important;
 }
-/* Визуалы-картинки (GIF/PNG интерфейсов) на всю область плашки */
-.ravix-visual-img {
+/* Визуалы-картинки (GIF/PNG интерфейсов) на всю область плашки */ .ravix-visual-img {
   padding: 0 !important;
   background: #0b0b18 !important;
 }
@@ -213,8 +186,7 @@ body.page-studio {
   object-fit: cover;
   display: block;
 }
-/* Карточка «Переключайся между чатами»: две плашки-чата и стрелка */
-.ravix-visual-chats {
+/* Карточка «Переключайся между чатами»: две плашки-чата и стрелка */ .ravix-visual-chats {
   flex-direction: row !important;
   gap: 14px !important;
   flex-wrap: wrap;
@@ -239,8 +211,7 @@ body.page-studio {
   font-size: 26px;
   color: #c17bff;
 }
-/* Карточка «Собирай свою коллекцию»: полочка миксов с сердцем */
-.ravix-visual-collection {
+/* Карточка «Собирай свою коллекцию»: полочка миксов с сердцем */ .ravix-visual-collection {
   flex-direction: row !important;
   gap: 12px !important;
 }
@@ -290,7 +261,8 @@ body.page-studio {
   padding-top: 6px;
 }
 .ravix-info-right .ravix-info-lead {
-  margin-top: auto !important; /* подзаголовок и счётчик — у низа шапки, ближе к плашкам */
+  margin-top: auto !important;
+  /* подзаголовок и счётчик — у низа шапки, ближе к плашкам */
   max-width: 310px !important;
   text-align: left !important;
 }
@@ -305,21 +277,11 @@ body.page-studio {
   margin: 12px 0 0 !important;
 }
 @media (max-width: 720px) {
-  .ravix-info-top {
-    grid-template-columns: 1fr;
-  }
-  .ravix-info-left > h2 {
-    margin-top: 16px !important;
-  }
-  .ravix-info-right {
-    align-items: flex-start;
-    padding-top: 0;
-    margin-bottom: 26px;
+  .ravix-feature {
+    flex-basis: min(82vw, 340px) !important;
   }
 }
-/* Лента без видимого скроллбара, плашки шире — листание колесом мыши
-   с плавным догоняющим движением (FeaturesSection.tsx). */
-.ravix-feature-grid {
+/* Лента без видимого скроллбара, плашки шире — листание колесом мыши с плавным догоняющим движением (FeaturesSection.tsx). */ .ravix-feature-grid {
   scrollbar-width: none !important;
   padding: 0 24px 14px !important;
   scroll-snap-type: none !important;
@@ -335,20 +297,12 @@ body.page-studio {
     flex-basis: min(82vw, 340px) !important;
   }
 }
-
-/* ============================================================================
-   Композер: индикация занятости диджея (кнопка приглушена, черновик охраняется).
-   ============================================================================ */
-.composer .send.is-busy {
+/* ============================================================================ Композер: индикация занятости диджея (кнопка приглушена, черновик охраняется). ============================================================================ */ .composer .send.is-busy {
   filter: grayscale(0.45);
   opacity: 0.55;
   cursor: default;
 }
-
-/* ============================================================================
-   Скроллбар чата в цветах сайта: фиолетовый бегунок на тёмно-синем треке.
-   ============================================================================ */
-.messages {
+/* ============================================================================ Скроллбар чата в цветах сайта: фиолетовый бегунок на тёмно-синем треке. ============================================================================ */ .messages {
   scrollbar-width: thin;
   scrollbar-color: #8a35c9 rgba(12, 15, 38, 0.55);
   scrollbar-gutter: stable;
@@ -372,15 +326,12 @@ body.page-studio {
 .messages::-webkit-scrollbar-thumb:hover {
   background: linear-gradient(180deg, #d9a5ff, #c77dff);
 }
-
-/* ============================================================================
-   Статус диджея в чате: пузырёк «Думаю…» / «Ищу треки…» с живыми точками.
-   ============================================================================ */
-.dj-status,
-.bubble > span.dj-status {
+/* ============================================================================ Статус диджея в чате: пузырёк «Думаю…» / «Ищу треки…» с живыми точками. ============================================================================ */ .dj-status, .bubble > span.dj-status {
+  
   display: inline-flex;
   align-items: center;
   gap: 9px;
+
 }
 .dj-status-dots {
   display: inline-flex;
@@ -402,38 +353,28 @@ body.page-studio {
   animation-delay: 0.3s;
 }
 @keyframes dj-status-dot {
-  0%,
-  100% {
+  0%, 100% {
     opacity: 0.35;
-    transform: translateY(0);
+  transform: translateY(0);
   }
   50% {
     opacity: 1;
-    transform: translateY(-3px);
+  transform: translateY(-3px);
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .dj-status-dots i {
     animation: none;
-    opacity: 0.8;
+  opacity: 0.8;
   }
 }
-
-/* ============================================================================
-   Плеер студии: пластинка в том же виде, что на главной (ravix-vinyl),
-   сильно крупнее прежней; вращается только во время воспроизведения.
-   ============================================================================ */
-
-/* В плеере пластинка не крутится сама по себе — только с классом .spinning. */
-.result-card .ravix-vinyl {
+/* ============================================================================ Плеер студии: пластинка в том же виде, что на главной (ravix-vinyl), сильно крупнее прежней; вращается только во время воспроизведения. ============================================================================ */ /* В плеере пластинка не крутится сама по себе — только с классом .spinning. */ .result-card .ravix-vinyl {
   animation: none !important;
 }
 .result-card .ravix-vinyl.spinning {
   animation: ravix-vinyl-spin 18s linear infinite !important;
 }
-
-/* Крупная пластинка у правого края плавающего плеера (десктоп). */
-.side-panel .result-card.show .vinyl-stage {
+/* Крупная пластинка у правого края плавающего плеера (десктоп). */ .side-panel .result-card.show .vinyl-stage {
   width: 820px !important;
   height: 820px !important;
   right: -350px !important;
@@ -447,9 +388,7 @@ body.page-studio {
   top: 20px !important;
   max-width: none !important;
 }
-
-/* Мягкое фиолетовое свечение вокруг крупной пластинки. */
-.side-panel .result-card.show .vinyl-stage::before {
+/* Мягкое фиолетовое свечение вокруг крупной пластинки. */ .side-panel .result-card.show .vinyl-stage::before {
   width: 900px !important;
   height: 900px !important;
   right: -60px !important;
@@ -464,42 +403,34 @@ body.page-studio {
   ) !important;
   filter: blur(38px) !important;
 }
-
-/* Узкие экраны: пластинка тоже крупнее прежней, свечение остаётся мягким. */
-@media (max-width: 700px) {
+/* Узкие экраны: пластинка тоже крупнее прежней, свечение остаётся мягким. */ @media (max-width: 700px) {
   .side-panel .result-card.show .vinyl-stage {
     width: 560px !important;
-    height: 560px !important;
-    right: -200px !important;
-    top: -190px !important;
+  height: 560px !important;
+  right: -200px !important;
+  top: -190px !important;
   }
   .side-panel .result-card.show .vinyl-stage .ravix-vinyl {
     width: 540px !important;
-    height: 540px !important;
-    right: 0 !important;
-    top: 10px !important;
+  height: 540px !important;
+  right: 0 !important;
+  top: 10px !important;
   }
   .side-panel .result-card.show .vinyl-stage::before {
     width: 620px !important;
-    height: 620px !important;
-    right: -50px !important;
-    top: -20px !important;
-    filter: blur(30px) !important;
+  height: 620px !important;
+  right: -50px !important;
+  top: -20px !important;
+  filter: blur(30px) !important;
   }
 }
-
-/* Коллекция: та же пластинка, компактный размер под слот плеера. */
-.col-player .vinyl-stage .ravix-vinyl {
+/* Коллекция: та же пластинка, компактный размер под слот плеера. */ .col-player .vinyl-stage .ravix-vinyl {
   position: relative !important;
   width: clamp(190px, 24vh, 240px) !important;
   height: clamp(190px, 24vh, 240px) !important;
   margin: 0 auto !important;
 }
-
-/* Плеер: название всегда выше полосы перемотки. Название, перемотка и
-   транспорт лежат в одном потоковом блоке: длинное название переносится
-   на несколько строк и сдвигает полосу с кнопками вниз, не наслаиваясь. */
-.side-panel .result-card.show .player-body {
+/* Плеер: название всегда выше полосы перемотки. Название, перемотка и транспорт лежат в одном потоковом блоке: длинное название переносится на несколько строк и сдвигает полосу с кнопками вниз, не наслаиваясь. */ .side-panel .result-card.show .player-body {
   position: absolute !important;
   left: 22px !important;
   top: 20px !important;
@@ -511,9 +442,7 @@ body.page-studio {
   align-items: stretch !important;
   gap: 14px !important;
 }
-.side-panel .result-card.show .player-body .player-track-info,
-.side-panel .result-card.show .player-body .seek-area,
-.side-panel .result-card.show .player-body .player-controls {
+.side-panel .result-card.show .player-body .player-track-info, .side-panel .result-card.show .player-body .seek-area, .side-panel .result-card.show .player-body .player-controls {
   position: static !important;
   left: auto !important;
   top: auto !important;
@@ -533,59 +462,63 @@ body.page-studio {
 @media (max-width: 700px) {
   .side-panel .result-card.show .player-body {
     left: 12px !important;
-    top: 18px !important;
-    width: calc(100% - 85px) !important;
-    max-width: 310px !important;
-    gap: 10px !important;
+  top: 18px !important;
+  width: calc(100% - 85px) !important;
+  max-width: 310px !important;
+  gap: 10px !important;
   }
 }
-
-/* Заголовок чата не распирает шапку панели длинным названием. */
-.ws-head > div,
-.panel-head > div {
+/* Заголовок чата не распирает шапку панели длинным названием. */ .ws-head > div, .panel-head > div {
+  
   min-width: 0;
+
 }
 .ws-head > div {
+  
   max-width: 100%;
+
 }
 .ws-chat-title {
+  
   display: block;
   max-width: 100%;
-}
 
-/* Оверлеи всегда выше закреплённой шапки (z-index 10000). */
-.help-overlay {
+}
+/* Оверлеи всегда выше закреплённой шапки (z-index 10000). */ .help-overlay {
+  
   z-index: 10010;
+
 }
 .confirm-overlay {
+  
   z-index: 10020;
+
 }
 .chat-menu {
+  
   z-index: 10030;
+
 }
 .toast {
+  
   z-index: 10040;
-}
 
-/* ============================================================================
-   Мобильная версия (≤900px): единая колонка без горизонтальных сдвигов.
-   Нижнее меню убрано — навигация остаётся в верхней шапке.
-   ============================================================================ */
-@media (max-width: 900px) {
-  html,
-  body {
+}
+/* ============================================================================ Мобильная версия (≤900px): единая колонка без горизонтальных сдвигов. Нижнее меню убрано — навигация остаётся в верхней шапке. ============================================================================ */ @media (max-width: 900px) {
+  html, body {
+    
     max-width: 100%;
     overflow-x: hidden;
+  
   }
-  body.page-studio,
-  body.page-collection {
+  body.page-studio, body.page-collection {
+    
     min-width: 0 !important;
     overflow-x: hidden !important;
+  
   }
-
-  #workspace.app,
-  body.page-studio #workspace.app,
-  body.page-collection #workspace.app {
+  #workspace.app, body.page-studio #workspace.app, body.page-collection #workspace.app {
+    
     display: block !important;
     grid-template-columns: minmax(0, 1fr) !important;
     width: 100% !important;
@@ -594,16 +527,15 @@ body.page-studio {
     min-height: 0 !important;
     margin: 0 !important;
     gap: 0 !important;
+  
   }
-  body.page-studio #workspace.app,
-  body.page-collection #workspace.app {
+  body.page-studio #workspace.app, body.page-collection #workspace.app {
+    
     padding-top: 68px !important;
+  
   }
-
-  /* Сайдбар студии на мобильном — компактная верхняя панель чатов,
-     а не выдвижной ящик и не боковая колонка. */
-  #workspace > .sidebar,
-  body.page-studio #workspace > .sidebar {
+  /* Сайдбар студии на мобильном — компактная верхняя панель чатов, а не выдвижной ящик и не боковая колонка. */ #workspace > .sidebar, body.page-studio #workspace > .sidebar {
+    
     position: relative !important;
     inset: auto !important;
     grid-column: auto !important;
@@ -625,11 +557,15 @@ body.page-studio {
     transform: none !important;
     overflow: visible !important;
     z-index: 5 !important;
+  
   }
   #workspace > .sidebar > .brand {
+    
     display: none !important;
+  
   }
   #workspace > .sidebar .chats {
+    
     flex: none !important;
     display: flex !important;
     flex-direction: column !important;
@@ -638,21 +574,29 @@ body.page-studio {
     min-width: 0 !important;
     min-height: 0 !important;
     margin: 0 !important;
+  
   }
   #workspace > .sidebar .chats-head {
+    
     min-height: 30px !important;
     margin: 0 !important;
     padding-right: 44px !important;
+  
   }
   #workspace > .sidebar .chats-head .nav-label {
+    
     display: block !important;
     margin: 0 !important;
+  
   }
   #workspace > .sidebar .chat-search {
+    
     width: 100% !important;
     margin: 0 !important;
+  
   }
   #workspace > .sidebar .chat-list {
+    
     flex-direction: row !important;
     flex-wrap: nowrap !important;
     align-items: center !important;
@@ -664,11 +608,15 @@ body.page-studio {
     overflow-x: auto !important;
     overflow-y: hidden !important;
     scrollbar-width: none !important;
+  
   }
   #workspace > .sidebar .chat-list::-webkit-scrollbar {
+    
     display: none !important;
+  
   }
   #workspace > .sidebar .chat-item {
+    
     flex: 0 0 auto !important;
     max-width: 72vw !important;
     min-height: 36px !important;
@@ -676,48 +624,60 @@ body.page-studio {
     border: 1px solid var(--accLine, rgba(177, 74, 237, 0.22)) !important;
     border-radius: 99px !important;
     white-space: nowrap !important;
+  
   }
   #workspace > .sidebar .chat-item.active::before {
+    
     display: none !important;
+  
   }
   #workspace > .sidebar .chat-menu-btn {
+    
     opacity: 1 !important;
     width: 24px !important;
     height: 24px !important;
+  
   }
   #workspace > .sidebar .chat-rename {
+    
     width: 160px !important;
     max-width: 60vw !important;
+  
   }
-  /* Кнопка «Помощь» — компактной иконкой в правом верхнем углу панели чатов. */
-  #workspace > .sidebar .side-bottom {
+  /* Кнопка «Помощь» — компактной иконкой в правом верхнем углу панели чатов. */ #workspace > .sidebar .side-bottom {
+    
     position: absolute !important;
     top: 8px !important;
     right: 12px !important;
     display: block !important;
     margin: 0 !important;
+  
   }
   #workspace > .sidebar .help-entry {
+    
     width: 34px !important;
     height: 34px !important;
     padding: 0 !important;
     border-radius: 50% !important;
     justify-content: center !important;
     gap: 0 !important;
+  
   }
   #workspace > .sidebar .help-entry-label {
+    
     display: none !important;
+  
   }
   #workspace > .sidebar .help-entry-q {
+    
     flex: 0 0 30px !important;
     width: 30px !important;
     height: 30px !important;
     box-shadow: none !important;
+  
   }
-
-  #workspace > .main,
-  body.page-studio #workspace > .main,
-  body.page-collection #workspace > .main {
+  #workspace > .main, body.page-studio #workspace > .main, body.page-collection #workspace > .main {
+    
     grid-column: auto !important;
     grid-row: auto !important;
     display: block !important;
@@ -727,14 +687,15 @@ body.page-studio {
     margin: 0 !important;
     padding: 14px 12px calc(28px + env(safe-area-inset-bottom)) !important;
     overflow-x: clip !important;
+  
   }
-  body.page-studio #workspace .topbar,
-  body.page-collection #workspace .topbar {
+  body.page-studio #workspace .topbar, body.page-collection #workspace .topbar {
+    
     display: none !important;
+  
   }
-
-  /* Студия: чат и плеер друг под другом. */
-  body.page-studio #workspace .content-grid {
+  /* Студия: чат и плеер друг под другом. */ body.page-studio #workspace .content-grid {
+    
     display: grid !important;
     grid-template-columns: minmax(0, 1fr) !important;
     gap: 12px !important;
@@ -742,68 +703,83 @@ body.page-studio {
     min-width: 0 !important;
     margin: 0 !important;
     scroll-margin-top: 72px !important;
+  
   }
-  body.page-studio #workspace .content-grid > .chat,
-  body.page-studio #workspace .content-grid > .side-panel {
+  body.page-studio #workspace .content-grid > .chat, body.page-studio #workspace .content-grid > .side-panel {
+    
     grid-column: auto !important;
     grid-row: auto !important;
     width: 100% !important;
     min-width: 0 !important;
     max-width: 100% !important;
     margin: 0 !important;
+  
   }
   body.page-studio #workspace .content-grid > .panel.chat {
+    
     display: flex !important;
     flex-direction: column !important;
     height: auto !important;
     min-height: 0 !important;
     max-height: none !important;
     padding: 14px !important;
+  
   }
   body.page-studio #workspace .panel.chat .panel-head {
+    
     margin-bottom: 10px !important;
     min-width: 0 !important;
     width: 100% !important;
     overflow: hidden !important;
+  
   }
   body.page-studio #workspace .panel.chat .panel-head > div {
+    
     flex: 1 1 auto !important;
     min-width: 0 !important;
     max-width: 100% !important;
     overflow: hidden !important;
+  
   }
   body.page-studio #workspace .ws-chat-title {
+    
     display: block !important;
     max-width: 100% !important;
     overflow: hidden !important;
     text-overflow: ellipsis !important;
+  
   }
   body.page-studio #workspace .panel.chat .messages {
+    
     flex: 0 1 auto !important;
     min-height: 170px !important;
     max-height: 48vh !important;
     overflow-y: auto !important;
     padding: 2px 2px 10px !important;
+  
   }
   body.page-studio #workspace .panel.chat .composer {
+    
     flex: 0 0 auto !important;
     margin-top: 10px !important;
+  
   }
   body.page-studio #workspace .panel.chat .composer input {
+    
     min-width: 0 !important;
+  
   }
-
-  /* Плеер: обычная карточка в потоке под чатом — без фиксированного
-     позиционирования и огромной пластинки, уходящей за экран. */
-  body.page-studio #workspace .content-grid > .side-panel.player-mode,
-  .side-panel {
+  /* Плеер: обычная карточка в потоке под чатом — без фиксированного позиционирования и огромной пластинки, уходящей за экран. */ body.page-studio #workspace .content-grid > .side-panel.player-mode, .side-panel {
+    
     position: static !important;
     display: block !important;
     width: 100% !important;
     min-width: 0 !important;
     margin: 0 !important;
+  
   }
   .side-panel .result-card.show {
+    
     position: relative !important;
     inset: auto !important;
     transform: none !important;
@@ -827,8 +803,10 @@ body.page-studio {
     box-shadow: 0 18px 44px rgba(3, 4, 12, 0.45) !important;
     z-index: auto !important;
     pointer-events: auto !important;
+  
   }
   .side-panel .result-card.show .vinyl-stage {
+    
     position: relative !important;
     inset: auto !important;
     width: 148px !important;
@@ -839,60 +817,72 @@ body.page-studio {
     overflow: visible !important;
     z-index: 1 !important;
     pointer-events: none !important;
+  
   }
-  .side-panel .result-card.show .vinyl-stage::before,
-  .side-panel .result-card.show .tonearm,
-  .side-panel .result-card.show .player-heading {
+  .side-panel .result-card.show .vinyl-stage::before, .side-panel .result-card.show .tonearm, .side-panel .result-card.show .player-heading {
+    
     display: none !important;
+  
   }
   .side-panel .result-card.show .vinyl-stage .ravix-vinyl {
+    
     position: relative !important;
     inset: auto !important;
     width: 140px !important;
     height: 140px !important;
     max-width: none !important;
     margin: 0 auto !important;
+  
   }
   .side-panel .result-card.show .player-body {
+    
     position: static !important;
     inset: auto !important;
     width: 100% !important;
     max-width: none !important;
     z-index: 2 !important;
     gap: 12px !important;
+  
   }
-  .side-panel .result-card.show .player-body .player-track-info,
-  .side-panel .result-card.show .player-body .seek-area,
-  .side-panel .result-card.show .player-body .player-controls {
+  .side-panel .result-card.show .player-body .player-track-info, .side-panel .result-card.show .player-body .seek-area, .side-panel .result-card.show .player-body .player-controls {
+    
     position: static !important;
     inset: auto !important;
     width: 100% !important;
     max-width: none !important;
     margin: 0 !important;
     transform: none !important;
+  
   }
-  .side-panel .result-card.show .seek-area input[type="range"],
-  .side-panel .result-card.show .volume-row input[type="range"] {
+  .side-panel .result-card.show .seek-area input[type="range"], .side-panel .result-card.show .volume-row input[type="range"] {
+    
     display: block !important;
     width: 100% !important;
     max-width: 100% !important;
     min-width: 0 !important;
     margin: 0 !important;
+  
   }
   .side-panel .result-card.show .player-track-info {
+    
     text-align: center !important;
+  
   }
   .side-panel .result-card.show .player-track-info h3 {
+    
     margin: 0 !important;
     font-size: clamp(19px, 5.4vw, 25px) !important;
     line-height: 1.22 !important;
     overflow-wrap: anywhere !important;
+  
   }
-  .side-panel .result-card.show .track-source-label,
-  .side-panel .result-card.show .player-track-info p {
+  .side-panel .result-card.show .track-source-label, .side-panel .result-card.show .player-track-info p {
+    
     display: none !important;
+  
   }
   .side-panel .result-card.show .player-body .player-controls {
+    
     display: grid !important;
     grid-template-columns: minmax(0, 1fr) 34px 46px 34px minmax(0, 1fr) !important;
     align-items: center !important;
@@ -901,138 +891,526 @@ body.page-studio {
     width: 100% !important;
     max-width: 360px !important;
     margin: 0 auto !important;
+  
   }
   .side-panel .result-card.show .player-controls .small-btn {
+    
     padding: 7px 4px !important;
     font-size: 9px !important;
     min-width: 0 !important;
     white-space: nowrap !important;
+  
   }
   .side-panel .result-card.show .player-controls .track-skip {
+    
     width: 34px !important;
     min-width: 34px !important;
+  
   }
   .side-panel .result-card.show .player-controls .main-play {
+    
     grid-column: 3 !important;
     grid-row: 1 !important;
     width: 46px !important;
     height: 46px !important;
     margin: 0 !important;
     font-size: 18px !important;
+  
   }
   .side-panel .result-card.show .player-controls .save-control {
+    
     justify-self: start !important;
+  
   }
   .side-panel .result-card.show .player-controls .download-control {
+    
     justify-self: end !important;
+  
   }
-
-  /* Коллекция: скрываем сайдбар и даём карточкам занять всю ширину. */
-  body.page-collection #workspace .sidebar {
+  /* Коллекция: скрываем сайдбар и даём карточкам занять всю ширину. */ body.page-collection #workspace .sidebar {
+    
     display: none !important;
+  
   }
   body.page-collection #workspace .main {
+    
     max-width: 760px !important;
     margin: 0 auto !important;
+  
   }
   body.page-collection #workspace .view-collection {
+    
     margin-top: 0 !important;
+  
   }
   body.page-collection .col-grid {
+    
     grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)) !important;
+  
   }
   body.page-collection .col-card {
+    
     min-width: 0 !important;
     width: 100% !important;
     max-width: 100% !important;
     overflow: hidden !important;
+  
   }
-  body.page-collection .col-head,
-  body.page-collection .col-foot,
-  body.page-collection .col-actions {
+  body.page-collection .col-head, body.page-collection .col-foot, body.page-collection .col-actions {
+    
     min-width: 0 !important;
     max-width: 100% !important;
+  
   }
   body.page-collection .col-chat {
+    
     flex: 1 1 auto !important;
     min-width: 0 !important;
+  
   }
   body.page-collection .col-dur {
+    
     flex: 0 0 auto !important;
+  
   }
   body.page-collection .col-actions {
+    
     flex-wrap: wrap !important;
+  
   }
   body.page-collection .col-play {
+    
     min-width: 0 !important;
+  
   }
   body.page-collection .col-dl {
+    
     flex: 0 0 auto !important;
     white-space: nowrap !important;
+  
   }
   .bubble {
+    
     overflow-wrap: anywhere;
+  
   }
   .chat-menu {
+    
     z-index: 10030 !important;
+  
   }
   .toast {
+    
     bottom: calc(16px + env(safe-area-inset-bottom)) !important;
+  
   }
 }
-
-
 @media (max-width: 560px) {
-  body.page-studio #workspace.app,
-  body.page-collection #workspace.app {
+  body.page-studio #workspace.app, body.page-collection #workspace.app {
+    
     padding-top: 62px !important;
+  
   }
-  #workspace > .sidebar,
-  body.page-studio #workspace > .sidebar {
+  #workspace > .sidebar, body.page-studio #workspace > .sidebar {
+    
     padding: 8px 12px 10px !important;
+  
   }
-  #workspace > .main,
-  body.page-studio #workspace > .main,
-  body.page-collection #workspace > .main {
+  #workspace > .main, body.page-studio #workspace > .main, body.page-collection #workspace > .main {
+    
     padding: 12px 10px calc(24px + env(safe-area-inset-bottom)) !important;
+  
   }
   body.page-studio #workspace .content-grid > .panel.chat {
+    
     padding: 12px !important;
+  
   }
   body.page-studio #workspace .panel.chat .messages {
+    
     min-height: 150px !important;
     max-height: 46vh !important;
+  
   }
   .side-panel .result-card.show {
+    
     padding: 14px !important;
+  
   }
   .side-panel .result-card.show .vinyl-stage {
+    
     width: 124px !important;
     height: 124px !important;
+  
   }
   .side-panel .result-card.show .vinyl-stage .ravix-vinyl {
+    
     width: 118px !important;
     height: 118px !important;
+  
   }
   .side-panel .result-card.show .player-body .player-controls {
+    
     grid-template-columns: minmax(0, 1fr) 30px 42px 30px minmax(0, 1fr) !important;
     gap: 3px !important;
+  
   }
   .side-panel .result-card.show .player-controls .small-btn {
+    
     padding: 6px 3px !important;
     font-size: 8.5px !important;
+  
   }
   .side-panel .result-card.show .player-controls .track-skip {
+    
     width: 30px !important;
     min-width: 30px !important;
+  
   }
   .side-panel .result-card.show .player-controls .main-play {
+    
     width: 42px !important;
     height: 42px !important;
     font-size: 16px !important;
+  
   }
   body.page-collection .col-grid {
+    
     grid-template-columns: minmax(0, 1fr) !important;
+  
   }
 }
+/* Текст ответа диджея: сохраняем переносы строк (нумерованные списки и подсказки). */ .msg.bot .bubble-text {
+  
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 
+}
+/* ============================================================================ Статус диджея в чате: пузырёк «Думаю…» / «Ищу треки…» с живыми точками. ============================================================================ */ .dj-status {
+  
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+
+}
+/* Диалог: действия остаются контрастными, рабочий статус вторичен. */ .messages .msg.bot .bubble:has(.dj-status) {
+  
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  padding-block: 4px !important;
+
+}
+.messages .dj-status {
+  
+  opacity: .7;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: .01em;
+
+}
+.messages .msg.bot .bubble:has(.song-list, .chat-track) {
+  
+  width: min(100%, 450px);
+  max-width: 100% !important;
+  box-sizing: border-box;
+
+}
+.messages .song-list {
+   gap: 7px; margin-top: 12px; 
+}
+.messages .song-row {
+  
+  border-radius: 13px;
+  padding: 11px;
+  background: rgba(15, 10, 25, .48);
+  border: 1px solid rgba(255,255,255,.13);
+
+}
+.messages .song-row:hover, .messages .song-row:focus-visible {
+  
+  border-color: var(--orange);
+  background: rgba(255, 116, 62, .12);
+
+}
+.messages .song-title {
+   white-space: normal; overflow-wrap: anywhere; font-size: 14px; 
+}
+.messages .song-meta {
+   font-size: 12px; line-height: 1.45; color: #decfd5; 
+}
+.messages .song-num {
+   font-variant-numeric: tabular-nums; 
+}
+.messages .song-pick {
+   font-size: 18px; color: var(--orange); 
+}
+.messages .song-row:disabled {
+   opacity: .58; cursor: wait; 
+}
+.chat-track, .chat-track-main {
+  
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+
+}
+.chat-track button {
+  
+  background: transparent;
+  cursor: pointer;
+  min-width: 36px;
+  min-height: 40px;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  padding: 0;
+
+}
+.chat-track .chat-track-main {
+   flex: 1; text-align: left; min-width: 0; 
+}
+.chat-play {
+  
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 50%;
+  font-size: 15px;
+  color: #231123;
+  background: var(--orange, #ff954b);
+
+}
+.chat-track-info {
+   display: grid; min-width: 0; gap: 3px; overflow-wrap: anywhere; 
+}
+.chat-track-info strong {
+   font-size: 14px; line-height: 1.35; 
+}
+.chat-track-info small {
+   font-size: 12px; opacity: .72; 
+}
+.chat-track button:not(.chat-track-main) {
+   font-size: 22px; border-radius: 10px; 
+}
+.chat-track button:hover, .chat-track [aria-pressed=true] {
+   color: var(--orange); 
+}
+.chat-track button:focus-visible {
+   outline: 2px solid var(--orange); outline-offset: 3px; 
+}
+.composer .draft-audio {
+  
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 31;
+  border-radius: 14px;
+  padding: 8px;
+  color: var(--text);
+  background: #23182b;
+  box-shadow: 0 4px 18px #0004;
+
+}
+.composer .draft-audio .attach-chip {
+  
+  flex: 1 1 160px;
+  min-width: 0;
+  position: static !important;
+  box-sizing: border-box;
+  box-shadow: none;
+
+}
+.draft-audio small {
+   flex: 0 0 100%; padding-inline: 5px; opacity: .75; 
+}
+.messages:has(+ .composer .draft-audio) {
+   padding-bottom: 125px; 
+}
+.composer .send:disabled, .composer .attach:disabled {
+   opacity: .55; cursor: default; 
+}
+@media (max-width: 520px) {
+  .chat-track {
+     gap: 3px; 
+  }
+  .chat-track .chat-play {
+     width: 32px; height: 32px; 
+  }
+  .chat-track button:not(.chat-track-main) {
+     min-width: 32px; 
+  }
+}
+/* Черновик перехода в текущем диалоге. */ .messages .transition-card {
+  
+  width: min(100%, 440px);
+  box-sizing: border-box;
+  background: linear-gradient(140deg, #332024, #20171c);
+  border: 1px solid #ffffff24;
+  border-radius: 18px;
+  padding: 14px;
+  color: var(--text);
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+}
+.transition-card header, .transition-card footer {
+  
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+
+}
+.transition-card p {
+   color: #e2d5d5; font-size: 13px; line-height: 1.45; margin: 3px 0; 
+}
+.transition-card button {
+  
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  border: 1px solid #ffffff2b;
+  border-radius: 12px;
+  min-height: 38px;
+  padding: 8px 12px;
+  background: #ffffff08;
+
+}
+.transition-card button:hover:not(:disabled) {
+   background: #ff904922; border-color: var(--orange); 
+}
+.transition-card button:disabled {
+   opacity: .58; cursor: wait; 
+}
+.transition-card button:focus-visible {
+   outline: 2px solid var(--orange); outline-offset: 2px; 
+}
+.transition-card header button {
+   font-size: 22px; background: none; padding: 0; border: 0; width: 36px; 
+}
+.transition-card .transition-track {
+  
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 22px;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  background: #110c1266;
+  padding: 10px;
+
+}
+.transition-track strong, .transition-track small {
+   display: block; 
+}
+.transition-track strong {
+   font-size: 14px; 
+}
+.transition-track small {
+   margin-top: 4px; font-size: 12px; opacity: .72; line-height: 1.35; 
+}
+.transition-track > span:last-child {
+   color: var(--orange); font-size: 21px; 
+}
+.transition-index {
+  
+  border-radius: 50%;
+  color: var(--orange);
+  background: #ff9a541c;
+  text-align: center;
+  line-height: 28px;
+  font-weight: 700;
+
+}
+.transition-card footer:empty {
+   display: none; 
+}
+.transition-card footer button {
+   font-size: 13px; font-weight: 600; flex: 1 1 auto; 
+}
+.transition-card .transition-submit {
+   background: var(--orange); color: #261318; 
+}
+.transition-card .transition-submit:hover:not(:disabled) {
+   background: #ffb978; 
+}
+/* Слова раскрываются под управлением выбранной версии. */ .chat-track {
+   flex-wrap: wrap; 
+}
+.chat-track button.track-lyrics {
+  
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 9px;
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+  background: rgba(167, 130, 255, .13);
+
+}
+.chat-track button.track-lyrics[aria-expanded=true] {
+   background: rgba(167, 130, 255, .25); 
+}
+.track-lyrics[aria-expanded=true] svg {
+   transform: rotate(180deg); 
+}
+.track-words {
+  
+  order: 1;
+  flex: 0 0 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  max-height: min(38dvh, 360px);
+  overflow-y: auto;
+  border-top: 1px solid rgba(167, 130, 255, .25);
+  padding: 12px 6px 2px 2px;
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  scrollbar-width: thin;
+
+}
+.messages .msg.bot .bubble:has(.chat-track) {
+   container-type: inline-size; 
+}
+@container (max-width: 335px) {
+  .chat-track .chat-track-main {
+     flex-basis: 100%; 
+  }
+  .chat-track .track-lyrics {
+     margin-right: auto; 
+  }
+}
+/* На узком экране плеер прокручивается со своей колонкой и не закрывает слова. */ @media (max-width: 1180px) {
+  body.page-studio #workspace .content-grid > .side-panel.player-mode {
+    
+    display: flex;
+    align-self: stretch !important;
+    justify-content: center;
+    overflow: clip;
+  
+  }
+  .side-panel.player-mode .result-card.show {
+    
+    position: relative !important;
+    top: auto !important;
+    transform: none !important;
+    width: 100% !important;
+  
+  }
+}

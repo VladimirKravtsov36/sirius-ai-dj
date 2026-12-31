@@ -1,4 +1,4 @@
-"""Сквозные сценарии блока 02/04: cover, needs_input, retry, 409, восстановление.
+"""Сквозные сценарии блока 02/04: cover, авто-текст, retry, 409, восстановление.
 
 Живой цикл события на весь тест (drive_app) — как в проде: фоновые задачи
 JobManager опрашивают ACE-Step между запросами.
@@ -68,34 +68,57 @@ async def test_full_cover_flow(settings, fake_ace, monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_needs_input_then_lyrics_continues_plan(settings, fake_ace, monkeypatch):
-    """Нет слов → needs_input; текст в чате продолжает план без нового агента."""
-    async with drive_app(settings, fake_ace, monkeypatch) as client:
+async def test_missing_lyrics_auto_transcribed_then_cover(settings, fake_ace, monkeypatch):
+    """Нет слов в каталоге → Whisper/LLM автоматически → ACE-Step, без вопросов пользователю."""
+    from tests.helpers import FakeLyricsService
+
+    service = FakeLyricsService("Snow falls over the silent city")
+    async with drive_app(settings, fake_ace, monkeypatch, lyrics_service=service) as client:
         await login_async(client)
         chat_id = await make_chat_async(client)
 
         view = await client.post("/turns", json={
             "chat_id": chat_id,
             "message": "cover trk-no-lyrics trk-ref-jazz 'Dream pop, lush reverb'"})
-        chat = view.json()
-        assert view.status_code == 200
-        event = next(e for e in chat["events"] if e.get("status") == "needs_input")
-        assert event["reason"] == "lyrics_missing"
-        assert event["title"] == "Instrumental Source"
-        assert chat["active_job"] is None  # GPU не запускался
-        assert fake_ace.release_payloads == []
-
-        # Пользователь вставляет слова — план продолжается, LLM не вызывается.
-        view = await client.post("/turns", json={
-            "chat_id": chat_id, "message": "Snow falls over the silent city"})
         assert view.status_code == 200
         chat = view.json()
+        assert service.calls == ["trk-no-lyrics"]
+        assert not [e for e in chat["events"] if e.get("status") == "needs_input"]
         assert "pending_request" not in chat
+        assert chat["active_job"]["status"] == "running"
+
         await wait_release_async(fake_ace)
         payload = fake_ace.release_payloads[0]
         assert payload["lyrics"] == "Snow falls over the silent city"
         job_id = chat["active_job"]["job_id"]
         assert (await wait_job_async(client, job_id))["status"] == "done"
+
+
+@pytest.mark.anyio
+async def test_lyrics_failure_is_technical_status_not_user_prompt(settings, fake_ace, monkeypatch):
+    """Сбой распознавания → lyrics_failed, пользователя не просят вставить текст."""
+    from ravix.lyrics import LyricsUnavailable
+    from tests.helpers import FakeLyricsService
+
+    service = FakeLyricsService(error=LyricsUnavailable(
+        "Похоже, в треке нет вокала — текст не распознан.", reason="instrumental"))
+    async with drive_app(settings, fake_ace, monkeypatch, lyrics_service=service) as client:
+        await login_async(client)
+        chat_id = await make_chat_async(client)
+
+        view = await client.post("/turns", json={
+            "chat_id": chat_id,
+            "message": "cover trk-no-lyrics trk-ref-jazz 'Dream pop, lush reverb'"})
+        assert view.status_code == 200
+        chat = view.json()
+        event = next(e for e in chat["events"] if e.get("type") == "cover")
+        assert event["status"] == "lyrics_failed"
+        assert event["reason"] == "instrumental"
+        assert "вокал" in event["text"]
+        assert "вставьте" not in event["text"].lower()
+        assert chat["active_job"] is None
+        assert "pending_request" not in chat
+        assert fake_ace.release_payloads == []
 
 
 @pytest.mark.anyio

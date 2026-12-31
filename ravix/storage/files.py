@@ -128,17 +128,42 @@ class Storage:
         lyrics = track_dir / "lyrics.txt"
         return TrackFiles(track_id, audio, metadata, lyrics if lyrics.is_file() else None)
 
-    def save_lyrics(self, track_id: str, text: str, sid: str | None = None) -> None:
-        """Слова каталога — `lyrics.txt`; присланные пользователем — с sid в ключе."""
-        name = f"lyrics-{sid}.txt" if sid else "lyrics.txt"
-        _atomic_write_bytes(self._track_dir(track_id) / name, text.encode("utf-8"))
+    def save_lyrics(self, track_id: str, text: str) -> None:
+        """Текст каталога (Яндекс Музыки) — `lyrics.txt`."""
+        _atomic_write_bytes(self._track_dir(track_id) / "lyrics.txt", text.encode("utf-8"))
 
-    def get_lyrics(self, track_id: str, sid: str | None = None) -> str | None:
-        """Пользовательский текст приоритетнее каталога (тот же track_id)."""
+    def save_asr_lyrics(
+        self, track_id: str, text: str, raw_text: str, metadata: dict[str, Any]
+    ) -> None:
+        """Текст, полученный автоматически: Whisper → LLM.
+
+        Исправленный текст читается генерацией (`lyrics.asr.txt`), сырой и
+        метаданные остаются рядом для отладки и прозрачности.
+        """
         track_dir = self._track_dir(track_id)
-        candidates = [track_dir / f"lyrics-{sid}.txt"] if sid else []
-        candidates.append(track_dir / "lyrics.txt")
-        for path in candidates:
+        _atomic_write_bytes(track_dir / "lyrics.asr.txt", text.encode("utf-8"))
+        _atomic_write_bytes(track_dir / "lyrics.asr.raw.txt", raw_text.encode("utf-8"))
+        _atomic_write_json(track_dir / "lyrics.asr.json", metadata)
+
+    def get_asr_lyrics_metadata(self, track_id: str) -> dict[str, Any] | None:
+        path = self._track_dir(track_id) / "lyrics.asr.json"
+        if not path.is_file():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def get_lyrics(self, track_id: str) -> str | None:
+        """Исходный текст песни: сначала Яндекс, затем автоматический Whisper.
+
+        Пользовательские файлы `lyrics-{sid}.txt` из старой схемы needs_input
+        намеренно игнорируются: пользователь не участвует в получении текста.
+        """
+        track_dir = self._track_dir(track_id)
+        for name in ("lyrics.txt", "lyrics.asr.txt"):
+            path = track_dir / name
             if path.is_file():
                 text = path.read_text(encoding="utf-8").strip()
                 if text:
